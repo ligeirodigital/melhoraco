@@ -23,6 +23,7 @@ const SandboxCheckout = lazy(() => import("./pages/SandboxCheckout"));
 const OrderSuccessPage = lazy(() => import("./pages/OrderSuccessPage"));
 const PublicGalleryPage = lazy(() => import("./pages/PublicGalleryPage"));
 const AgendaPage = lazy(() => import("./pages/AgendaPage"));
+const WhatsAppPage = lazy(() => import("./pages/WhatsAppPage"));
 const StorePage = lazy(() => import("./pages/StorePage"));
 const StoreProductPage = lazy(() => import("./pages/StoreProductPage"));
 const StoreOrdersPage = lazy(() => import("./pages/StoreOrdersPage"));
@@ -125,6 +126,7 @@ const App = () => (
               <Route path="/dre" element={<Navigate to="/dashboard?tab=financeiro" replace />} />
               <Route path="/financeiro/calendario" element={<Navigate to="/dashboard?tab=calendario" replace />} />
               <Route path="/agenda" element={<ProtectedRoute><AgendaPage /></ProtectedRoute>} />
+              <Route path="/whatsapp" element={<ProtectedRoute><ErrorBoundary scope="whatsapp"><WhatsAppPage /></ErrorBoundary></ProtectedRoute>} />
               <Route path="/settings" element={<ProtectedRoute><SettingsPage /></ProtectedRoute>} />
               <Route path="/diag/payments" element={<ProtectedRoute><PaymentDiagnostics /></ProtectedRoute>} />
               <Route path="/admin/loja" element={<ProtectedRoute><StoreAdminPage /></ProtectedRoute>} />
