@@ -1,0 +1,387 @@
+// Atendimento pelo WhatsApp: conversas recebidas pelo webhook (Cloud API) e resposta dentro da janela de 24h.
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "react-router-dom";
+import { formatDistanceToNowStrict, format, isToday } from "date-fns";
+import { ptBR } from "date-fns/locale";
+import { ArrowLeft, Check, CheckCheck, ExternalLink, KeyRound, Loader2, MessageCircle, Plus, Send, User as UserIcon } from "lucide-react";
+import { toast } from "sonner";
+import { MainLayout } from "@/components/MainLayout";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { Skeleton } from "@/components/ui/skeleton";
+import { supabase, functionUrl, SUPABASE_PUBLISHABLE_KEY } from "@/integrations/supabase/client";
+import { useAuth } from "@/hooks/useAuth";
+import { useIsMobile } from "@/hooks/use-mobile";
+import { cn } from "@/lib/utils";
+import { reportError, toErrorMessage } from "@/lib/reportError";
+import {
+  awaitingReply,
+  digits,
+  formatWaPhone,
+  groupConversations,
+  phoneKey,
+  windowHoursLeft,
+  type WaConversation,
+  type WaMessage,
+} from "@/lib/whatsappInbox";
+
+const MESSAGES_KEY = ["whatsapp-messages"] as const;
+
+function timeLabel(iso: string | null) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  return isToday(d) ? format(d, "HH:mm") : format(d, "dd/MM HH:mm");
+}
+
+function StatusIcon({ status }: { status: string | null }) {
+  if (status === "read") return <CheckCheck className="w-3.5 h-3.5 text-sky-500" aria-label="Lida" />;
+  if (status === "delivered") return <CheckCheck className="w-3.5 h-3.5 opacity-60" aria-label="Entregue" />;
+  if (status === "failed") return <span className="text-[10px] font-bold text-destructive">falhou</span>;
+  return <Check className="w-3.5 h-3.5 opacity-60" aria-label="Enviada" />;
+}
+
+/** Cartão para o administrador colar o token de acesso do Meta (fica só no banco, em app_secrets). */
+function ConnectCard({ onSaved }: { onSaved: () => void }) {
+  const [token, setToken] = useState("");
+  const [saving, setSaving] = useState(false);
+  const save = async () => {
+    if (!token.trim()) return;
+    setSaving(true);
+    const { error } = await supabase
+      .from("app_secrets")
+      .upsert({ key: "whatsapp_access_token", value: token.trim() }, { onConflict: "key" });
+    setSaving(false);
+    if (error) return reportError(error, { scope: "whatsapp/save-token" });
+    setToken("");
+    toast.success("Token salvo. Já dá para responder pelo sistema.");
+    onSaved();
+  };
+  return (
+    <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 space-y-3">
+      <div className="flex items-center gap-2 font-bold text-amber-900">
+        <KeyRound className="w-4 h-4" /> Conectar o envio de mensagens
+      </div>
+      <p className="text-sm text-amber-900/80">
+        Para responder por aqui, cole o token de acesso do app "Melhoraço Atendimento" (Meta for Developers →
+        WhatsApp). Ele fica guardado só no banco da Melhoraço. Receber mensagens já funciona sem ele.
+      </p>
+      <div className="flex gap-2">
+        <Input type="password" autoComplete="off" placeholder="Token de acesso" value={token} onChange={(e) => setToken(e.target.value)} />
+        <Button onClick={save} disabled={saving || !token.trim()}>{saving ? <Loader2 className="w-4 h-4 animate-spin" /> : "Salvar"}</Button>
+      </div>
+    </div>
+  );
+}
+
+function ConversationList({
+  conversations,
+  selected,
+  onSelect,
+  clientsByKey,
+}: {
+  conversations: WaConversation[];
+  selected: string | null;
+  onSelect: (phone: string) => void;
+  clientsByKey: Map<string, { id: string; name: string }>;
+}) {
+  if (!conversations.length) {
+    return (
+      <div className="p-8 text-center text-sm text-muted-foreground">
+        <MessageCircle className="w-10 h-10 mx-auto mb-3 opacity-30" />
+        Nenhuma conversa ainda. As mensagens que chegarem no número conectado aparecem aqui.
+      </div>
+    );
+  }
+  return (
+    <ul className="divide-y">
+      {conversations.map((c) => {
+        const client = clientsByKey.get(phoneKey(c.phone));
+        const waiting = awaitingReply(c);
+        return (
+          <li key={c.phone}>
+            <button
+              type="button"
+              onClick={() => onSelect(c.phone)}
+              className={cn(
+                "w-full text-left px-4 py-3 flex gap-3 items-start hover:bg-slate-50 transition-colors",
+                selected === c.phone && "bg-primary/5",
+              )}
+            >
+              <div className="w-10 h-10 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center font-black shrink-0">
+                {(client?.name || c.name || "?").slice(0, 1).toUpperCase()}
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold truncate">{client?.name || c.name || formatWaPhone(c.phone)}</span>
+                  <span className="text-[11px] text-muted-foreground shrink-0">{timeLabel(c.lastMessage.sent_at)}</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="text-sm text-muted-foreground truncate flex-1">
+                    {c.lastMessage.direction === "out" && "Você: "}
+                    {c.lastMessage.body}
+                  </span>
+                  {waiting && <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 shrink-0" aria-label="Aguardando resposta" />}
+                </div>
+              </div>
+            </button>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function Thread({
+  conversation,
+  client,
+  canSend,
+  onBack,
+}: {
+  conversation: WaConversation;
+  client?: { id: string; name: string };
+  canSend: boolean;
+  onBack?: () => void;
+}) {
+  const { session } = useAuth();
+  const queryClient = useQueryClient();
+  const [text, setText] = useState("");
+  const [sending, setSending] = useState(false);
+  const bottomRef = useRef<HTMLDivElement>(null);
+  const hoursLeft = windowHoursLeft(conversation.lastInboundAt);
+  const open = hoursLeft > 0;
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ block: "end" });
+  }, [conversation.phone, conversation.messages.length]);
+
+  const send = async () => {
+    const body = text.trim();
+    if (!body || !session) return;
+    setSending(true);
+    try {
+      const res = await fetch(functionUrl("whatsapp-send"), {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          apikey: SUPABASE_PUBLISHABLE_KEY,
+          Authorization: `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({ to: conversation.phone, text: body }),
+      });
+      const out = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(out?.error || `Erro ${res.status}`);
+      setText("");
+      await queryClient.invalidateQueries({ queryKey: MESSAGES_KEY });
+    } catch (err) {
+      toast.error(toErrorMessage(err, "Não foi possível enviar"));
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const title = client?.name || conversation.name || formatWaPhone(conversation.phone);
+
+  return (
+    <div className="flex flex-col h-full min-h-0">
+      <header className="flex items-center gap-3 px-4 py-3 border-b bg-white">
+        {onBack && (
+          <Button variant="ghost" size="icon" onClick={onBack} aria-label="Voltar para as conversas">
+            <ArrowLeft className="w-4 h-4" />
+          </Button>
+        )}
+        <div className="min-w-0 flex-1">
+          <div className="font-bold truncate">{title}</div>
+          <div className="text-xs text-muted-foreground">
+            {formatWaPhone(conversation.phone)}
+            {conversation.name && client && conversation.name !== client.name ? ` · ${conversation.name} no WhatsApp` : ""}
+          </div>
+        </div>
+        {client ? (
+          <Button asChild variant="outline" size="sm">
+            <Link to="/clients"><UserIcon className="w-4 h-4 mr-1" /> Cliente</Link>
+          </Button>
+        ) : null}
+        <Button asChild size="sm">
+          <Link to="/new"><Plus className="w-4 h-4 mr-1" /> Orçamento</Link>
+        </Button>
+      </header>
+
+      <div className="flex-1 overflow-y-auto px-4 py-4 space-y-2 bg-[#efeae2]/60">
+        {conversation.messages.map((m: WaMessage) => (
+          <div key={m.id} className={cn("flex", m.direction === "out" ? "justify-end" : "justify-start")}>
+            <div
+              className={cn(
+                "max-w-[80%] rounded-2xl px-3 py-2 text-sm shadow-sm whitespace-pre-wrap break-words",
+                m.direction === "out" ? "bg-emerald-100 rounded-br-sm" : "bg-white rounded-bl-sm",
+              )}
+            >
+              {m.body}
+              <div className="flex items-center justify-end gap-1 mt-1 text-[10px] text-muted-foreground">
+                {timeLabel(m.sent_at)}
+                {m.direction === "out" && <StatusIcon status={m.status} />}
+              </div>
+            </div>
+          </div>
+        ))}
+        <div ref={bottomRef} />
+      </div>
+
+      <footer className="border-t bg-white p-3 space-y-2">
+        {open ? (
+          <p className="text-[11px] text-muted-foreground">
+            Janela de atendimento aberta por mais {Math.floor(hoursLeft)}h{" "}
+            {conversation.lastInboundAt && `(última mensagem do cliente ${formatDistanceToNowStrict(new Date(conversation.lastInboundAt), { locale: ptBR, addSuffix: true })})`}.
+          </p>
+        ) : (
+          <p className="text-xs text-amber-700 bg-amber-50 rounded-lg px-3 py-2">
+            A janela de 24h fechou: o WhatsApp só deixa a empresa escrever primeiro com modelo pago.
+            Responda pelo celular ou espere o cliente mandar mensagem.{" "}
+            <a className="underline font-bold" href={`https://wa.me/${digits(conversation.phone)}`} target="_blank" rel="noreferrer">
+              Abrir no WhatsApp <ExternalLink className="w-3 h-3 inline" />
+            </a>
+          </p>
+        )}
+        <div className="flex gap-2 items-end">
+          <Textarea
+            rows={2}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                void send();
+              }
+            }}
+            placeholder={canSend ? (open ? "Escreva a resposta… (Enter envia, Shift+Enter quebra linha)" : "Janela fechada") : "Envio ainda não conectado"}
+            disabled={!open || !canSend || sending}
+            className="resize-none"
+          />
+          <Button onClick={send} disabled={!open || !canSend || sending || !text.trim()} aria-label="Enviar">
+            {sending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+          </Button>
+        </div>
+      </footer>
+    </div>
+  );
+}
+
+export default function WhatsAppPage() {
+  const { user, isAdmin } = useAuth();
+  const isMobile = useIsMobile();
+  const [selected, setSelected] = useState<string | null>(null);
+
+  const messages = useQuery({
+    queryKey: MESSAGES_KEY,
+    enabled: !!user,
+    refetchInterval: 15_000,
+    refetchOnWindowFocus: true,
+    staleTime: 0,
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("whatsapp_messages")
+        .select("id, direction, contact_phone, contact_name, body, message_type, status, sent_at")
+        .not("sent_at", "is", null)
+        .order("sent_at", { ascending: false })
+        .limit(2000);
+      if (error) throw error;
+      return (data ?? []) as WaMessage[];
+    },
+  });
+
+  const clients = useQuery({
+    queryKey: ["whatsapp-clients", user?.id],
+    enabled: !!user,
+    queryFn: async () => {
+      const { data, error } = await supabase.from("clients").select("id, name, phone");
+      if (error) throw error;
+      return data ?? [];
+    },
+  });
+
+  const config = useQuery({
+    queryKey: ["whatsapp-config"],
+    enabled: !!user && isAdmin,
+    queryFn: async () => {
+      const { data, error } = await supabase.from("app_secrets").select("key").eq("key", "whatsapp_access_token");
+      if (error) throw error;
+      return { hasToken: (data ?? []).length > 0 };
+    },
+  });
+
+  useEffect(() => {
+    if (messages.error) reportError(messages.error, { scope: "whatsapp/load", silent: true });
+  }, [messages.error]);
+
+  const conversations = useMemo(() => groupConversations(messages.data ?? []), [messages.data]);
+  const clientsByKey = useMemo(() => {
+    const map = new Map<string, { id: string; name: string }>();
+    for (const c of clients.data ?? []) {
+      const key = phoneKey(c.phone);
+      if (key && !map.has(key)) map.set(key, { id: c.id, name: c.name });
+    }
+    return map;
+  }, [clients.data]);
+
+  useEffect(() => {
+    if (!isMobile && !selected && conversations.length) setSelected(conversations[0].phone);
+  }, [isMobile, selected, conversations]);
+
+  const current = conversations.find((c) => c.phone === selected) ?? null;
+  const waiting = conversations.filter(awaitingReply).length;
+  // Não-admin não enxerga app_secrets; o servidor confirma a configuração na hora de enviar.
+  const canSend = isAdmin ? !!config.data?.hasToken : true;
+
+  const showList = !isMobile || !current;
+  const showThread = !!current && (!isMobile || !!selected);
+
+  return (
+    <MainLayout>
+      <div className="max-w-7xl mx-auto pb-24 md:pb-0 space-y-4 h-full flex flex-col">
+        <header className="flex items-end justify-between gap-4">
+          <div>
+            <h1 className="text-3xl md:text-5xl font-black tracking-tighter text-foreground flex items-center gap-3">
+              <MessageCircle className="w-8 h-8 text-emerald-600" />
+              WhatsApp
+            </h1>
+            <p className="text-muted-foreground font-bold text-sm uppercase tracking-widest mt-1 opacity-80">
+              {waiting ? `${waiting} ${waiting === 1 ? "conversa aguardando" : "conversas aguardando"} resposta` : "Atendimento"}
+            </p>
+          </div>
+        </header>
+
+        {isAdmin && config.data && !config.data.hasToken && <ConnectCard onSaved={() => config.refetch()} />}
+
+        <div className="flex-1 min-h-[60vh] rounded-3xl border bg-white overflow-hidden grid md:grid-cols-[340px_1fr]">
+          {showList && (
+            <div className={cn("overflow-y-auto border-r", isMobile && "h-full")}>
+              {messages.isLoading ? (
+                <div className="p-4 space-y-3">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-14 w-full" />)}</div>
+              ) : messages.error ? (
+                <div className="p-6 text-sm text-destructive">Não foi possível carregar as conversas.</div>
+              ) : (
+                <ConversationList conversations={conversations} selected={selected} onSelect={setSelected} clientsByKey={clientsByKey} />
+              )}
+            </div>
+          )}
+          {showThread && current ? (
+            <Thread
+              key={current.phone}
+              conversation={current}
+              client={clientsByKey.get(phoneKey(current.phone))}
+              canSend={canSend}
+              onBack={isMobile ? () => setSelected(null) : undefined}
+            />
+          ) : (
+            !isMobile && (
+              <div className="hidden md:flex items-center justify-center text-sm text-muted-foreground">
+                Escolha uma conversa
+              </div>
+            )
+          )}
+        </div>
+      </div>
+    </MainLayout>
+  );
+}

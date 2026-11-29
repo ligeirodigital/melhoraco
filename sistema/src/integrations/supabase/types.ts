@@ -1779,6 +1779,60 @@ export type Database = {
           },
         ]
       }
+      whatsapp_messages: {
+        Row: {
+          body: string | null
+          business_phone: string | null
+          business_phone_number_id: string | null
+          contact_name: string | null
+          contact_phone: string | null
+          created_at: string
+          direction: string
+          id: string
+          message_type: string | null
+          raw: Json | null
+          referral: Json | null
+          sent_at: string | null
+          status: string | null
+          status_updated_at: string | null
+          wa_message_id: string | null
+        }
+        Insert: {
+          body?: string | null
+          business_phone?: string | null
+          business_phone_number_id?: string | null
+          contact_name?: string | null
+          contact_phone?: string | null
+          created_at?: string
+          direction: string
+          id?: string
+          message_type?: string | null
+          raw?: Json | null
+          referral?: Json | null
+          sent_at?: string | null
+          status?: string | null
+          status_updated_at?: string | null
+          wa_message_id?: string | null
+        }
+        Update: {
+          body?: string | null
+          business_phone?: string | null
+          business_phone_number_id?: string | null
+          contact_name?: string | null
+          contact_phone?: string | null
+          created_at?: string
+          direction?: string
+          id?: string
+          message_type?: string | null
+          raw?: Json | null
+          referral?: Json | null
+          sent_at?: string | null
+          status?: string | null
+          status_updated_at?: string | null
+          wa_message_id?: string | null
+        }
+        Relationships: []
+      }
     }
     Views: {
       v_client_insights: {

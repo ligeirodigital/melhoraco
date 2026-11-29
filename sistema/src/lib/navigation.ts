@@ -12,6 +12,7 @@ import {
   Receipt,
   Wallet,
   ShoppingBag,
+  MessageCircle,
   type LucideIcon,
 } from "lucide-react";
 
@@ -31,7 +32,8 @@ export type NavSectionId =
   | "ajustes"
   | "comissao"
   | "inv-vendas"
-  | "inv-dashboard";
+  | "inv-dashboard"
+  | "whatsapp";
 
 export interface NavItem {
   id: NavSectionId;
@@ -57,8 +59,12 @@ const COMISSAO: NavItem = { id: "comissao", label: "Minha comissão", shortLabel
 const INV_VENDAS: NavItem = { id: "inv-vendas", label: "Vendas", path: "/investidor/vendas", icon: ShoppingBag };
 const INV_DASHBOARD: NavItem = { id: "inv-dashboard", label: "Dashboard", path: "/investidor/dashboard", icon: LayoutDashboard };
 const INV_NOVO_PEDIDO: NavItem = { id: "novo", label: "Novo pedido", shortLabel: "Novo", path: "/new", icon: Plus };
+const WHATSAPP: NavItem = { id: "whatsapp", label: "WhatsApp", shortLabel: "Zap", path: "/whatsapp", icon: MessageCircle };
 const INVESTOR_NAV: NavItem[] = [COMISSAO, INV_VENDAS, INV_DASHBOARD];
-const investorNav = (perms: NavPermissions) => (perms.canCreateOrders ? [INV_NOVO_PEDIDO, ...INVESTOR_NAV] : INVESTOR_NAV);
+/** Investidor que cadastra pedidos também atende o WhatsApp (no fim, para não mudar a barra principal). */
+const investorNav = (perms: NavPermissions) =>
+  perms.canCreateOrders ? [INV_NOVO_PEDIDO, ...INVESTOR_NAV] : INVESTOR_NAV;
+const investorSecondary = (perms: NavPermissions) => (perms.canCreateOrders ? [WHATSAPP] : []);
 const investorOnly = (perms: NavPermissions) => !!perms.isInvestor && !perms.isAdmin;
 
 /** Daily-use destinations. */
@@ -71,6 +77,7 @@ const PRIMARY: NavItem[] = [
 
 /** Recurring but secondary destinations (live in the "Mais" sheet on mobile). */
 const SECONDARY: NavItem[] = [
+  WHATSAPP,
   { id: "clientes", label: "Clientes", path: "/clients", icon: Users },
   { id: "estoque", label: "Estoque", path: "/inventory", icon: Package },
   { id: "loja", label: "Loja", path: "/loja", icon: Store },
@@ -89,13 +96,13 @@ export function getPrimaryNav(perms: NavPermissions = {}): NavItem[] {
 
 /** Destinations shown inside the mobile "Mais" sheet. */
 export function getSecondaryNav(perms: NavPermissions = {}): NavItem[] {
-  if (investorOnly(perms)) return [];
+  if (investorOnly(perms)) return investorSecondary(perms);
   return allowed(SECONDARY, perms);
 }
 
 /** Desktop sidebar: same information architecture, single list, no "Novo" (it has its own CTA). */
 export function getSidebarNav(perms: NavPermissions = {}): NavItem[] {
-  if (investorOnly(perms)) return investorNav(perms);
+  if (investorOnly(perms)) return [...investorNav(perms), ...investorSecondary(perms)];
   return [
     ...allowed(PRIMARY, perms).filter((i) => i.id !== "novo"),
     ...allowed(SECONDARY, perms),

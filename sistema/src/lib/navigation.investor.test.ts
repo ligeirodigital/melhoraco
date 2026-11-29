@@ -23,3 +23,15 @@ describe("investidor que cadastra pedidos", () => {
     expect(getPrimaryNav(perms)[0].path).toBe("/new");
   });
 });
+
+describe("WhatsApp na navegação", () => {
+  it("investidor que cadastra pedidos acha o WhatsApp no Mais e na barra lateral", () => {
+    const perms = { isInvestor: true, isAdmin: false, canCreateOrders: true };
+    expect(getSecondaryNav(perms).map((i) => i.id)).toEqual(["whatsapp"]);
+    expect(getSidebarNav(perms).map((i) => i.path)).toContain("/whatsapp");
+  });
+
+  it("administrador vê o WhatsApp nos módulos secundários", () => {
+    expect(getSecondaryNav({ isAdmin: true }).map((i) => i.id)).toContain("whatsapp");
+  });
+});
