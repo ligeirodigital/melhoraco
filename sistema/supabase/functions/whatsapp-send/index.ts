@@ -50,6 +50,33 @@ Deno.serve(async (req) => {
     select max(sent_at) as at from melhoraco.whatsapp_messages
     where contact_phone = ${to} and direction = 'in'`;
   const lastIn = last[0]?.at ? new Date(last[0].at as string).getTime() : 0;
+  const provider = (await secret("whatsapp_provider")) ?? "cloud";
+
+  if (provider === "evolution") {
+    // WhatsApp Web (não oficial): sem janela de 24h, mas só responde quem já falou com a loja.
+    if (!lastIn) return json({ error: "Este contato ainda não mandou mensagem para a loja.", code: "no_conversation" }, 409);
+    const [base, apiKey, instance] = await Promise.all([secret("evolution_url"), secret("evolution_api_key"), secret("evolution_instance")]);
+    if (!base || !apiKey || !instance) return json({ error: "Evolution API ainda não configurada.", code: "not_configured" }, 412);
+    const res = await fetch(`${base.replace(/\/+$/, "")}/message/sendText/${encodeURIComponent(instance)}`, {
+      method: "POST",
+      headers: { apikey: apiKey, "Content-Type": "application/json" },
+      body: JSON.stringify({ number: to, text }),
+    });
+    const out = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const msg = out?.response?.message?.[0] ?? out?.message ?? `Erro ${res.status} da Evolution API`;
+      return json({ error: typeof msg === "string" ? msg : JSON.stringify(msg), code: "evolution_error" }, 502);
+    }
+    const waId = out?.key?.id ?? null;
+    const [row] = await sql`
+      insert into melhoraco.whatsapp_messages
+        (wa_message_id, direction, contact_phone, message_type, body, status, status_updated_at, sent_at, raw)
+      values (${waId}, 'out', ${to}, 'text', ${text}, 'sent', now(), now(), ${sql.json({ response: out, sent_by: userData.user.id, provider })})
+      on conflict (wa_message_id) do update set body = excluded.body
+      returning id`;
+    return json({ ok: true, id: row?.id ?? null, wa_message_id: waId });
+  }
+
   if (!lastIn || Date.now() - lastIn > WINDOW_MS) {
     return json({
       error: "A janela de 24h fechou. Responda pelo celular ou espere o cliente mandar uma nova mensagem.",

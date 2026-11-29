@@ -1851,6 +1851,7 @@ export type Database = {
       }
     }
     Functions: {
+      whatsapp_provider: { Args: Record<PropertyKey, never>; Returns: string }
       approve_public_quote: {
         Args: {
           p_quote_id: string
