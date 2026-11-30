@@ -12,6 +12,10 @@ import {
   renderOutreach,
   renderPostsale,
   withUpsell,
+  referralCandidates,
+  referralLine,
+  renderSiteFollowup,
+  desiredNumberFromNotes,
   withinOutreachHours,
   matchFaq,
   fillFaqAnswer,
@@ -241,5 +245,24 @@ describe("pós-venda e oferta de instalação", () => {
   it("instalação no fim do fechamento, ou nada", () => {
     expect(withUpsell("Fechado!", "🔧 Instalação +R$100")).toBe("Fechado!\n\n🔧 Instalação +R$100");
     expect(withUpsell("Fechado!", "  ")).toBe("Fechado!");
+  });
+});
+
+describe("indicação, pedido do site", () => {
+  it("acha códigos de indicação na mensagem", () => {
+    expect(referralCandidates("meu código é maria42")).toEqual(["MARIA42"]);
+    expect(referralCandidates("JOAO37 e ANA10")).toEqual(["JOAO37", "ANA10"]);
+    expect(referralCandidates("casa 7630")).toEqual([]);
+    expect(referralCandidates("rua 12")).toEqual([]);
+  });
+  it("o total com desconto vira o total do fechamento", () => {
+    const body = `*Seu orçamento Melhoraço*\nDe R$236 por *R$177*\n\n${referralLine("MARIA42", 159.3)}`;
+    expect(quoteValues(body).total).toBe("R$159,30");
+  });
+  it("mensagem do pedido do site", () => {
+    const m = renderSiteFollowup("Oi{nome}! Número *{numero}* por *{total}*: {link}", "ana paula", "60", 118, "L");
+    expect(m).toBe("Oi Ana! Número *60* por *R$118*: L");
+    expect(renderSiteFollowup("{link}", "Ana", "60", 118, null)).toBeNull();
+    expect(desiredNumberFromNotes("Número(s) desejado(s): 60\nTamanho: 15 cm")).toBe("60");
   });
 });

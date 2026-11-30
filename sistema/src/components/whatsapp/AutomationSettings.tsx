@@ -156,6 +156,8 @@ export function AutomationSettings() {
         <Toggle label="Recuperação de vendas" hint={`Fila de orçamentos antigos: até ${form.outreach_daily_limit} por dia, seg–sáb 9h–19h.`} checked={form.outreach_enabled} onChange={(v) => set("outreach_enabled", v)} disabled={ro} />
         <Toggle label="Pós-venda" hint="24h depois de entrar em Pós venda no CRM: pede foto, avaliação e passa o cupom de indicação (10%)." checked={form.postsale_enabled} onChange={(v) => set("postsale_enabled", v)} disabled={ro} />
         <Toggle label="Lembrete do link" hint="Abriu o link de pagamento e não pagou em 2h: manda um lembrete (uma vez)." checked={form.pay_reminder_enabled} onChange={(v) => set("pay_reminder_enabled", v)} disabled={ro} />
+        <Toggle label="Pedido do site no WhatsApp" hint="5 min depois de um pedido pelo site, o robô chama no WhatsApp com o link de pagamento e segue o roteiro." checked={form.site_followup_enabled} onChange={(v) => set("site_followup_enabled", v)} disabled={ro} />
+        <Toggle label="Aviso de cliente esperando" hint={`Notificação no celular quando alguém espera resposta há ${form.waiting_alert_minutes} min (seg–sáb 8h–19h).`} checked={form.waiting_alert_enabled} onChange={(v) => set("waiting_alert_enabled", v)} disabled={ro} />
         <Toggle label="Follow-up automático" hint="Manda as mensagens 2 e 4 do roteiro quando o cliente some." checked={form.followup_enabled} onChange={(v) => set("followup_enabled", v)} disabled={ro} />
       </div>
 
@@ -246,6 +248,15 @@ export function AutomationSettings() {
           <Input placeholder="https://g.page/r/…" value={form.review_url ?? ""} onChange={(e) => set("review_url", e.target.value)} disabled={ro} />
         </div>
         <Wait label="Meta do mês" unit="reais em vendas" value={Number(form.monthly_goal)} onChange={(v) => set("monthly_goal", v)} disabled={ro} />
+      </section>
+
+      <section className="space-y-4">
+        <h3 className="font-black">Site, indicação e clientes antigos</h3>
+        <Message label="Pedido feito pelo site" hint="{nome}, {numero} (número pedido), {total} e {link} (link de pagamento). Precisa ter “Seu orçamento Melhoraço” e “por *{total}*” para o robô continuar o roteiro." value={form.site_followup_text} onChange={(v) => set("site_followup_text", v)} disabled={ro} />
+        <Wait label="Avisar quando esperar" unit="minutos sem resposta" value={form.waiting_alert_minutes} onChange={(v) => set("waiting_alert_minutes", v)} disabled={ro} />
+        <Message label="Resposta ao código de indicação" hint="{cupom} e {total} (já com 10% de desconto)." value={form.referral_reply_text} onChange={(v) => set("referral_reply_text", v)} disabled={ro} />
+        <Message label="Reativação de clientes antigos (vai pela fila da recuperação)" hint="{nome}, {cupom} (código de indicação do cliente) e {avaliacao_frase}." value={form.reactivation_text} onChange={(v) => set("reactivation_text", v)} disabled={ro} />
+        <Message label="Agradecimento pela foto" value={form.photo_thanks_text} onChange={(v) => set("photo_thanks_text", v)} disabled={ro} />
       </section>
 
       <section className="space-y-2">
