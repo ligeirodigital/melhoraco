@@ -8,6 +8,7 @@ import {
   renderHousesQuote, type AutomationSettings,
 } from "../_shared/whatsappAutomation.ts";
 import { sendEvolutionMedia, sendEvolutionText } from "../_shared/evolutionSend.ts";
+import { transcribeWhatsAppAudio } from "../_shared/audioTranscription.ts";
 
 declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void } | undefined;
 
@@ -314,7 +315,23 @@ Deno.serve(async (req) => {
           on conflict (wa_message_id) do nothing`;
         // Só mensagens novas (não as de sincronização) disparam a automação.
         if (!fromMe && Date.now() / 1000 - ts < 600) {
-          const job = handleInbound(phone, d.pushName ?? null, text, d, d.key.id, type).catch((e) => console.error("automation", e));
+          const job = (async () => {
+            let kind = type;
+            let body = text;
+            if (type === "audio") {
+              // Transcreve o áudio (Groq) e trata como mensagem escrita; sem transcrição, segue como áudio.
+              const transcript = await transcribeWhatsAppAudio(sql, d.key.id, d.message?.audioMessage?.seconds);
+              if (transcript) {
+                kind = "text";
+                body = transcript;
+                await sql`
+                  update melhoraco.whatsapp_messages
+                  set body = ${`🎤 ${transcript}`}, raw = raw || ${sql.json({ transcript })}
+                  where wa_message_id = ${d.key.id}`;
+              }
+            }
+            await handleInbound(phone, d.pushName ?? null, body, d, d.key.id, kind);
+          })().catch((e) => console.error("automation", e));
           if (typeof EdgeRuntime !== "undefined") EdgeRuntime.waitUntil(job); else await job;
         }
       }
