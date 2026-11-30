@@ -10,6 +10,7 @@ import { MainLayout } from "@/components/MainLayout";
 import { ActionList } from "@/components/whatsapp/ActionList";
 import { AutomationSettings } from "@/components/whatsapp/AutomationSettings";
 import { QuotePanel } from "@/components/whatsapp/QuotePanel";
+import { RobotDashboard } from "@/components/whatsapp/RobotDashboard";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -333,7 +334,7 @@ export default function WhatsAppPage() {
   const { user, isAdmin } = useAuth();
   const isMobile = useIsMobile();
   const [selected, setSelected] = useState<string | null>(null);
-  const [tab, setTab] = useState<"conversas" | "hoje" | "automacao">("conversas");
+  const [tab, setTab] = useState<"conversas" | "hoje" | "resultados" | "automacao">("conversas");
 
   const messages = useQuery({
     queryKey: MESSAGES_KEY,
@@ -432,6 +433,7 @@ export default function WhatsAppPage() {
           {([
             ["conversas", "Conversas"],
             ["hoje", "Hoje"],
+            ["resultados", "Resultados"],
             ["automacao", "Automação"],
           ] as const).map(([id, label]) => (
             <button
@@ -449,6 +451,11 @@ export default function WhatsAppPage() {
         {tab === "hoje" && (
           <div className="flex-1 min-h-[60vh] rounded-3xl border bg-slate-50/60 overflow-hidden">
             <ActionList onOpenConversation={(phone) => { setSelected(phone); setTab("conversas"); }} />
+          </div>
+        )}
+        {tab === "resultados" && (
+          <div className="flex-1 min-h-[60vh] rounded-3xl border bg-slate-50/60 overflow-hidden">
+            <RobotDashboard />
           </div>
         )}
         {tab === "automacao" && (
