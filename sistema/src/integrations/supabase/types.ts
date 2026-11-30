@@ -1787,6 +1787,7 @@ export type Database = {
           a2_text: string
           a3_hours: number
           a3_text: string
+          auto_price_enabled: boolean
           auto_quote_enabled: boolean
           auto_reply_enabled: boolean
           auto_reply_text: string
@@ -1799,6 +1800,7 @@ export type Database = {
           id: number
           lead_keywords: string
           opening_media_url: string | null
+          price_quote_text: string
           updated_at: string
           updated_by: string | null
         }
@@ -1809,6 +1811,7 @@ export type Database = {
           a2_text?: string
           a3_hours?: number
           a3_text?: string
+          auto_price_enabled?: boolean
           auto_quote_enabled?: boolean
           auto_reply_enabled?: boolean
           auto_reply_text?: string
@@ -1821,6 +1824,7 @@ export type Database = {
           id?: number
           lead_keywords?: string
           opening_media_url?: string | null
+          price_quote_text?: string
           updated_at?: string
           updated_by?: string | null
         }
@@ -1831,6 +1835,7 @@ export type Database = {
           a2_text?: string
           a3_hours?: number
           a3_text?: string
+          auto_price_enabled?: boolean
           auto_quote_enabled?: boolean
           auto_reply_enabled?: boolean
           auto_reply_text?: string
@@ -1843,6 +1848,7 @@ export type Database = {
           id?: number
           lead_keywords?: string
           opening_media_url?: string | null
+          price_quote_text?: string
           updated_at?: string
           updated_by?: string | null
         }

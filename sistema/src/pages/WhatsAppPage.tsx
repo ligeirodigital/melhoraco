@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { formatDistanceToNowStrict, format, isToday } from "date-fns";
 import { ptBR } from "date-fns/locale";
-import { ArrowLeft, Check, CheckCheck, ExternalLink, KeyRound, Loader2, MessageCircle, Plus, Send, User as UserIcon } from "lucide-react";
+import { ArrowLeft, Bot, Check, CheckCheck, ExternalLink, KeyRound, Loader2, MessageCircle, Pause, Play, Plus, Send, User as UserIcon } from "lucide-react";
 import { toast } from "sonner";
 import { MainLayout } from "@/components/MainLayout";
 import { ActionList } from "@/components/whatsapp/ActionList";
@@ -135,6 +135,46 @@ function ConversationList({
   );
 }
 
+/** Robô deste contato: só aparece para leads da automação; pausa/retoma abertura, orçamento e follow-ups. */
+function RobotToggle({ phone }: { phone: string }) {
+  const queryClient = useQueryClient();
+  const [busy, setBusy] = useState(false);
+  const lead = useQuery({
+    queryKey: ["whatsapp-lead", phone],
+    queryFn: async () => {
+      const { data, error } = await supabase.from("whatsapp_leads").select("stopped_at, stop_reason, followup_step").eq("contact_phone", phone).maybeSingle();
+      if (error) throw error;
+      return data;
+    },
+  });
+  if (!lead.data) return null;
+  const paused = !!lead.data.stopped_at;
+  const toggle = async () => {
+    setBusy(true);
+    const { error } = await supabase
+      .from("whatsapp_leads")
+      .update(paused ? { stopped_at: null, stop_reason: null, followup_step: 0, followup_seq: null } : { stopped_at: new Date().toISOString(), stop_reason: "pausado pelo atendente" })
+      .eq("contact_phone", phone);
+    setBusy(false);
+    if (error) return reportError(error, { scope: "whatsapp/robot-toggle" });
+    toast.success(paused ? "Robô retomado para este contato" : "Robô pausado para este contato");
+    await queryClient.invalidateQueries({ queryKey: ["whatsapp-lead", phone] });
+  };
+  return (
+    <Button
+      variant="outline"
+      size="sm"
+      onClick={toggle}
+      disabled={busy}
+      title={paused ? `Robô pausado${lead.data.stop_reason ? ` (${lead.data.stop_reason})` : ""}` : "Robô ativo: abertura, orçamento na hora e follow-ups"}
+      className={cn(paused ? "text-muted-foreground" : "text-emerald-700 border-emerald-200")}
+    >
+      <Bot className="w-4 h-4 mr-1" />
+      {paused ? <><Play className="w-3.5 h-3.5 mr-1" /> Retomar robô</> : <><Pause className="w-3.5 h-3.5 mr-1" /> Pausar robô</>}
+    </Button>
+  );
+}
+
 function Thread({
   conversation,
   client,
@@ -204,6 +244,7 @@ function Thread({
             {conversation.name && client && conversation.name !== client.name ? ` · ${conversation.name} no WhatsApp` : ""}
           </div>
         </div>
+        <RobotToggle phone={conversation.phone} />
         {client ? (
           <Button asChild variant="outline" size="sm">
             <Link to="/clients"><UserIcon className="w-4 h-4 mr-1" /> Cliente</Link>

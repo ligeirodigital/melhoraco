@@ -2,7 +2,10 @@
 // Publicado como "melhoraco-evolution-webhook" sem JWT; exige ?s=<evolution_webhook_secret>.
 /* eslint-disable @typescript-eslint/no-explicit-any -- payloads da Evolution API não têm tipos */
 import postgres from "npm:postgres@3.4.4";
-import { adInfo, firstName, fillTemplate, isStopRequest, matchesKeywords, type AutomationSettings } from "../_shared/whatsappAutomation.ts";
+import {
+  adInfo, fillQuoteTemplate, fillTemplate, firstName, isStopRequest, matchesKeywords, parseHouseNumber, QUOTE_MARKER,
+  type AutomationSettings,
+} from "../_shared/whatsappAutomation.ts";
 import { sendEvolutionMedia, sendEvolutionText } from "../_shared/evolutionSend.ts";
 
 declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void } | undefined;
@@ -63,11 +66,14 @@ async function handleInbound(phone: string, pushName: string | null, text: strin
   const [settings] = await sql`select * from melhoraco.whatsapp_automation where id = 1` as unknown as AutomationSettings[];
   if (!settings) return;
 
-  const [lead] = await sql`select contact_phone, stopped_at from melhoraco.whatsapp_leads where contact_phone = ${phone}`;
+  const [lead] = await sql`select contact_phone, stopped_at, quote_id from melhoraco.whatsapp_leads where contact_phone = ${phone}`;
   if (lead) {
-    if (!lead.stopped_at && isStopRequest(text)) {
+    if (lead.stopped_at) return;
+    if (isStopRequest(text)) {
       await sql`update melhoraco.whatsapp_leads set stopped_at = now(), stop_reason = 'cliente pediu para parar' where contact_phone = ${phone}`;
+      return;
     }
+    if (settings.auto_price_enabled) await autoPrice(phone, text, lead.quote_id, settings);
     return;
   }
 
@@ -118,6 +124,46 @@ async function handleInbound(phone: string, pushName: string | null, text: strin
     const sent = await sendEvolutionText(sql, phone, body, { automation: "auto_reply" });
     if (sent.ok) await sql`update melhoraco.whatsapp_leads set auto_reply_at = now() where contact_phone = ${phone}`;
     else console.error("auto-reply", sent.error);
+  }
+}
+
+/**
+ * Orçamento na hora: lead respondeu com o número da casa e ainda não recebeu orçamento.
+ * Calcula 15cm inox (preço e "de" do catálogo), manda a mensagem do /interno e lança o item no orçamento.
+ */
+async function autoPrice(phone: string, text: string | null, quoteId: string | null, settings: AutomationSettings) {
+  const house = parseHouseNumber(text);
+  if (!house) return;
+  const [already] = await sql`
+    select 1 from melhoraco.whatsapp_messages
+    where contact_phone = ${phone} and direction = 'out'
+      and translate(lower(coalesce(body, '')), 'çã', 'ca') like ${"%" + QUOTE_MARKER + "%"} limit 1`;
+  if (already) return; // já recebeu orçamento: segue com o atendente
+  const [product] = await sql`
+    select id, name, price, compare_at_price from melhoraco.products
+    where coalesce(hidden, false) = false and name ilike '%15 cm%' and name not ilike '%face%'
+    order by sort_order nulls last limit 1`;
+  if (!product?.price) return;
+  const unit = Number(product.price);
+  const full = Number(product.compare_at_price ?? product.price);
+  await new Promise((r) => setTimeout(r, 4000)); // tempo de "calcular"
+  const body = fillQuoteTemplate(settings.price_quote_text, house.numero, house.digitos, unit, full);
+  const sent = await sendEvolutionText(sql, phone, body, { automation: "auto_price", numero: house.numero });
+  if (!sent.ok) return console.error("auto-price", sent.error);
+  if (quoteId) {
+    try {
+      const [{ n }] = await sql`select count(*)::int as n from melhoraco.quote_items where quote_id = ${quoteId}`;
+      if (n === 0) {
+        await sql`
+          insert into melhoraco.quote_items (quote_id, product_id, product_name, quantity, unit_price)
+          values (${quoteId}, ${product.id}, ${product.name}, ${house.digitos}, ${unit})`;
+        await sql`
+          update melhoraco.quotes set notes = coalesce(notes, '') || ${`\nNúmero da casa: ${house.numero} (orçamento automático 15cm)`}, updated_at = now()
+          where id = ${quoteId}`;
+      }
+    } catch (e) {
+      console.error("auto-price item", e);
+    }
   }
 }
 

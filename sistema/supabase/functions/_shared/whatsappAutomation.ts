@@ -18,6 +18,8 @@ export interface AutomationSettings {
   b2_text: string;
   b3_hours: number;
   b3_text: string;
+  auto_price_enabled: boolean;
+  price_quote_text: string;
 }
 
 /** Marca da mensagem de orçamento copiada da página /interno. */
@@ -186,3 +188,47 @@ export function withoutPhotoLine(text: string): string {
 }
 
 export const isQuoteMessage = (body: string | null | undefined) => strip(body ?? "").includes(QUOTE_MARKER);
+
+/**
+ * Número da casa numa resposta curta ("7630", "casa 245", "nº 12A", "é o 1500").
+ * Só aceita mensagens curtas com um único número, sem tamanho diferente de 15cm.
+ */
+export function parseHouseNumber(text: string | null | undefined): { numero: string; digitos: number } | null {
+  const raw = (text ?? "").trim();
+  if (!raw || raw.length > 25) return null;
+  const lower = strip(raw);
+  if (/\b(20|30)\s*cm\b/.test(lower)) return null; // pediu outro tamanho: atendente
+  const s = lower.replace(/\b15\s*cm\b/, " ");
+  const groups = s.match(/\d+/g) ?? [];
+  if (groups.length !== 1) return null;
+  const rest = s.replace(/(casa|numero|n[o°º]?|e|o|eh|é|meu|minha|da|do|:|\.|,|-|\s)+/g, " ");
+  const m = rest.match(/^\s*(\d{1,5})\s*([a-z])?\s*$/);
+  if (!m) return null;
+  const numero = (m[1] + (m[2] ?? "")).toUpperCase();
+  return { numero, digitos: numero.length };
+}
+
+/** R$177 / R$1.080 / R$78,67 — sem centavos quando é valor redondo, como no /interno. */
+export function brlShort(value: number): string {
+  const cents = Math.round(value * 100);
+  const whole = cents % 100 === 0;
+  return `R$${(cents / 100).toLocaleString("pt-BR", { minimumFractionDigits: whole ? 0 : 2, maximumFractionDigits: whole ? 0 : 2 })}`;
+}
+
+/** Valores do orçamento de 15cm: preço promocional e "de" (preço cheio) por dígito. */
+export function priceQuote(digitos: number, unit: number, fullUnit: number) {
+  const total = digitos * unit;
+  const de = digitos * fullUnit;
+  return { total, de, economia: Math.max(0, de - total), parcela: total / 3 };
+}
+
+export function fillQuoteTemplate(template: string, numero: string, digitos: number, unit: number, fullUnit: number): string {
+  const q = priceQuote(digitos, unit, fullUnit);
+  return template
+    .replace(/\{numero\}/g, numero)
+    .replace(/\{digitos\}/g, String(digitos))
+    .replace(/\{de\}/g, brlShort(q.de))
+    .replace(/\{total\}/g, brlShort(q.total))
+    .replace(/\{economia\}/g, brlShort(q.economia))
+    .replace(/\{parcela\}/g, brlShort(q.parcela));
+}

@@ -6,6 +6,9 @@ import {
   fillVars,
   quoteValues,
   withoutPhotoLine,
+  parseHouseNumber,
+  fillQuoteTemplate,
+  brlShort,
   fillTemplate,
   firstName,
   isStopRequest,
@@ -110,5 +113,29 @@ Você economiza R$93 🔥
   });
   it("sem foto, tira a linha que aponta para ela", () => {
     expect(withoutPhotoLine("Bom dia! Olha 👆\n\nPronta entrega.\nQual o número?")).toBe("Pronta entrega.\nQual o número?");
+  });
+});
+
+describe("orçamento na hora", () => {
+  it("entende o número da casa em respostas curtas", () => {
+    expect(parseHouseNumber("7630")).toEqual({ numero: "7630", digitos: 4 });
+    expect(parseHouseNumber("Casa 245")).toEqual({ numero: "245", digitos: 3 });
+    expect(parseHouseNumber("nº 12a")).toEqual({ numero: "12A", digitos: 3 });
+    expect(parseHouseNumber("é o 1500")).toEqual({ numero: "1500", digitos: 4 });
+    expect(parseHouseNumber("245 15cm")).toEqual({ numero: "245", digitos: 3 });
+  });
+  it("deixa para o atendente o que não é só o número", () => {
+    expect(parseHouseNumber("quanto fica 245 no de 20cm?")).toBeNull();
+    expect(parseHouseNumber("245 e 1302")).toBeNull();
+    expect(parseHouseNumber("tem preto?")).toBeNull();
+    expect(parseHouseNumber("123456")).toBeNull();
+    expect(parseHouseNumber("Rua das Flores 245, apto 3")).toBeNull();
+  });
+  it("monta a mensagem igual ao /interno", () => {
+    const msg = fillQuoteTemplate("Casa {numero} · {digitos} dígitos\nDe {de} ➜ por *{total}*\nVocê economiza {economia} 🔥\n3x de {parcela}", "245", 3, 59, 90);
+    expect(msg).toBe("Casa 245 · 3 dígitos\nDe R$270 ➜ por *R$177*\nVocê economiza R$93 🔥\n3x de R$59");
+    expect(brlShort(236 / 3)).toBe("R$78,67");
+    expect(brlShort(1080)).toBe("R$1.080");
+    expect(quoteValues(msg.replace("Casa", "Seu orçamento Melhoraço\nCasa").replace("Você economiza", "Você economiza"))).toEqual({ total: "R$177", economia: "R$93", parcela: "R$59" });
   });
 });

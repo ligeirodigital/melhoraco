@@ -144,9 +144,10 @@ export function AutomationSettings() {
         </div>
       )}
 
-      <div className="grid md:grid-cols-3 gap-3">
+      <div className="grid md:grid-cols-2 lg:grid-cols-4 gap-3">
         <Toggle label="Abertura automática" hint="Responde na hora o lead novo com a abertura do roteiro." checked={form.auto_reply_enabled} onChange={(v) => set("auto_reply_enabled", v)} disabled={ro} />
         <Toggle label="Orçamento automático" hint="Cada lead novo vira cliente + orçamento pendente no sistema." checked={form.auto_quote_enabled} onChange={(v) => set("auto_quote_enabled", v)} disabled={ro} />
+        <Toggle label="Orçamento na hora" hint="Lead respondeu com o número da casa: manda o orçamento de 15cm calculado." checked={form.auto_price_enabled} onChange={(v) => set("auto_price_enabled", v)} disabled={ro} />
         <Toggle label="Follow-up automático" hint="Manda as mensagens 2 e 4 do roteiro quando o cliente some." checked={form.followup_enabled} onChange={(v) => set("followup_enabled", v)} disabled={ro} />
       </div>
 
@@ -157,6 +158,15 @@ export function AutomationSettings() {
           <Input placeholder="https://… .mp4 ou .jpg" value={form.opening_media_url ?? ""} onChange={(e) => set("opening_media_url", e.target.value)} disabled={ro} />
         </div>
         <Message label="Texto da abertura" hint="Use {nome} para o primeiro nome do cliente (some quando não dá para saber)." value={form.auto_reply_text} onChange={(v) => set("auto_reply_text", v)} disabled={ro} />
+      </section>
+
+      <section className="space-y-4">
+        <h3 className="font-black">Orçamento na hora (15cm inox)</h3>
+        <p className="text-xs text-muted-foreground">
+          Quando o lead responde só com o número da casa ("7630", "casa 245"), o robô calcula pelo preço do catálogo e manda esta mensagem.
+          Pediu 20cm/30cm, mandou endereço ou fez pergunta: fica com você. Variáveis: {"{numero}"}, {"{digitos}"}, {"{de}"}, {"{total}"}, {"{economia}"}, {"{parcela}"}.
+        </p>
+        <Message label="Mensagem do orçamento" value={form.price_quote_text} onChange={(v) => set("price_quote_text", v)} disabled={ro} />
       </section>
 
       <section className="space-y-4">
