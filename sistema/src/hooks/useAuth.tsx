@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, ReactNode } from "react";
 import { Session, User } from "@supabase/supabase-js";
 import { supabase, SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from "@/integrations/supabase/client";
 import { toast } from "sonner";
@@ -37,6 +37,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [isInvestor, setIsInvestor] = useState(false);
   const [canCreateOrders, setCanCreateOrders] = useState(false);
   const [profile, setProfile] = useState<{ name?: string; role?: string } | null>(null);
+  /** Usuário cujo acesso já foi checado: evita refazer a checagem (e a tela de carregando) à toa. */
+  const checkedUserId = useRef<string | null>(null);
 
   /** Consulta direta à API REST com o token da sessão. Não usa o cliente do Supabase, que espera a trava de login. */
   const restSelect = async <T,>(table: string, query: string, token: string): Promise<T[]> => {
@@ -128,6 +130,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         
         if (session?.user?.email) {
           await checkAccessWithTimeout(session.user.email, session.user.id, session.access_token);
+          checkedUserId.current = session.user.id;
         }
       } catch (err) {
         console.error("Auth init exception:", err);
@@ -146,6 +149,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       if (event === 'TOKEN_REFRESHED') return; // mesma pessoa, nada a checar de novo
 
+      // O Supabase avisa "SIGNED_IN" de novo toda vez que a aba volta a ficar visível. Se é o mesmo
+      // usuário já checado, não mostra o "carregando": isso desmontava a tela e parecia que a página
+      // recarregava sozinha a cada vez que se voltava para o sistema.
+      if (session?.user?.id && session.user.id === checkedUserId.current) return;
+
       if (session?.user?.email) {
         const { email, id } = session.user;
         setLoading(true);
@@ -153,11 +161,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setTimeout(async () => {
           try {
             await checkAccessWithTimeout(email, id, token);
+            checkedUserId.current = id;
           } finally {
             if (isMounted) setLoading(false);
           }
         }, 0);
       } else {
+        checkedUserId.current = null;
         setIsAllowed(false);
         setIsAdmin(false);
         setIsInvestor(false);
@@ -175,6 +185,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const signOut = async () => {
     try {
       await supabase.auth.signOut();
+      checkedUserId.current = null;
       setIsAllowed(false);
       setIsAdmin(false);
       setIsInvestor(false);
