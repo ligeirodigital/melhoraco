@@ -256,7 +256,7 @@ async function autoClosing(lead: any, phone: string, method: "pix" | "cartao", q
     });
     const out = await res.json().catch(() => ({}));
     if (!res.ok || !out?.url) return console.error("card-link", res.status, out?.error);
-    body = cardClosingMessage(total, out.url);
+    body = cardClosingMessage(total, out.short_url || out.url);
   }
   await new Promise((r) => setTimeout(r, 3000));
   const sent = await sendEvolutionText(sql, phone, body, { automation: `closing_${method}` });

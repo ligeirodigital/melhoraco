@@ -59,3 +59,20 @@ Deno.test("tolera diferença de arredondamento até 1 centavo", () => {
   );
   assertEquals(r.ok, true);
 });
+
+Deno.test("aceita cartão parcelado: paid_amount com juros, amount igual ao pedido", () => {
+  const r = validateWebhookConsistency(
+    { amount: 360, invoice_slug: null },
+    { amount: 360, paidAmount: 387.14, invoiceSlug: "x" },
+  );
+  assertEquals(r.ok, true);
+});
+
+Deno.test("rejeita quando pagou menos que o pedido", () => {
+  const r = validateWebhookConsistency(
+    { amount: 360, invoice_slug: null },
+    { amount: 360, paidAmount: 300, invoiceSlug: "x" },
+  );
+  assertEquals(r.ok, false);
+  assertEquals(r.reason, "paid_less_than_amount");
+});

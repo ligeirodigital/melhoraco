@@ -33,7 +33,7 @@ async function verifyWithInfinityPay(params: {
   orderNsu: string;
   transactionNsu?: string | null;
   invoiceSlug?: string | null;
-}): Promise<{ ok: boolean; paid?: boolean; paidAmount?: number; raw?: any; reason?: string }> {
+}): Promise<{ ok: boolean; paid?: boolean; paidAmount?: number; orderAmount?: number; raw?: any; reason?: string }> {
   try {
     const res = await fetch("https://api.checkout.infinitepay.io/payment_check", {
       method: "POST",
@@ -50,7 +50,8 @@ async function verifyWithInfinityPay(params: {
     // API devolve amount/paid_amount em CENTAVOS
     const paid = raw?.paid === true || raw?.success === true;
     const paidAmount = raw?.paid_amount != null ? Number(raw.paid_amount) / 100 : undefined;
-    return { ok: true, paid, paidAmount, raw };
+    const orderAmount = raw?.amount != null ? Number(raw.amount) / 100 : undefined;
+    return { ok: true, paid, paidAmount, orderAmount, raw };
   } catch (e) {
     return { ok: false, reason: (e as Error).message };
   }
@@ -172,7 +173,7 @@ serve(async (req) => {
     //    caso contrário a checagem vira tautologia.
     const check = validateWebhookConsistency(
       { amount: quote.payment_amount, invoice_slug: quote.payment_invoice_slug },
-      { paidAmount: paidAmountReais ?? amountReais, invoiceSlug },
+      { amount: amountReais, paidAmount: paidAmountReais, invoiceSlug },
     );
 
     if (!check.ok) {
@@ -212,13 +213,15 @@ serve(async (req) => {
         });
         return jsonResponse({ ok: false, error: "verification_failed" }, 401);
       }
+      // Confere o valor do pedido (amount); paid_amount pode ter juros do parcelamento.
+      const upstreamAmount = verify.orderAmount ?? verify.paidAmount;
       if (
-        verify.paidAmount != null &&
+        upstreamAmount != null &&
         quote.payment_amount != null &&
-        Math.abs(verify.paidAmount - Number(quote.payment_amount)) > 0.01
+        Math.abs(upstreamAmount - Number(quote.payment_amount)) > 0.01
       ) {
         await logPaymentEvent(supabase, quote.id, "webhook_amount_mismatch", "webhook", {
-          expected: quote.payment_amount, upstream: verify.paidAmount, payload,
+          expected: quote.payment_amount, upstream: upstreamAmount, payload,
         });
         return jsonResponse({ ok: false, error: "amount_mismatch_upstream" }, 409);
       }
@@ -230,7 +233,8 @@ serve(async (req) => {
       quoteId: quote.id,
       orderNsu,
       source: "webhook",
-      paidAmount: paidAmountReais ?? amountReais,
+      // Valor do pedido (sem juros do parcelamento), para relatórios e para a Compra no Meta.
+      paidAmount: amountReais ?? paidAmountReais,
       receiptUrl,
       transactionNsu,
       invoiceSlug,

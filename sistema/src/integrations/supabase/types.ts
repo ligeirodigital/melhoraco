@@ -2039,6 +2039,7 @@ export type Database = {
         Returns: Json
       }
       create_public_order: { Args: { payload: Json }; Returns: Json }
+      public_pay_link: { Args: { p_code: string }; Returns: Json }
       get_default_pipeline_stage: { Args: never; Returns: string }
       get_dre_metrics: {
         Args: { p_end_date: string; p_start_date: string; p_user_id: string }

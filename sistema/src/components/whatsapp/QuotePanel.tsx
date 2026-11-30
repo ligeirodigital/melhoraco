@@ -122,7 +122,7 @@ export function QuotePanel({
     setBusy("card");
     try {
       const link = await createPaymentLink({ quoteId: q.id, userId: user.id, amount: total, provider: "infinitypay", clientName });
-      await onSend(cardClosingMessage(total, link.payment_link));
+      await onSend(cardClosingMessage(total, ("short_url" in link && link.short_url) || link.payment_link));
     } catch (e) {
       toast.error(toErrorMessage(e, "Não foi possível gerar o link de pagamento"));
     } finally {

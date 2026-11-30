@@ -229,9 +229,15 @@ serve(async (req) => {
       url: checkoutUrl,
     });
 
+    // Link curto nosso (/pagar/<código>) que leva ao checkout acima: cabe bem numa mensagem de WhatsApp.
+    const { data: payCode } = await supabase.rpc("ensure_pay_code", { p_quote: quoteId });
+    const shortUrl = payCode ? `${appBase(redirectUrl)}/pagar/${payCode}` : null;
+
     return jsonResponse({
-      url: checkoutUrl,
+      // "url" é o link que vai para o cliente (WhatsApp, lembretes): o curto quando houver.
+      url: shortUrl ?? checkoutUrl,
       checkout_url: checkoutUrl,
+      short_url: shortUrl,
       order_nsu: orderNsu,
       invoice_slug: invoiceSlug,
     });
