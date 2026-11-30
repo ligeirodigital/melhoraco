@@ -15,7 +15,7 @@ const QuoteFormPage = () => {
         <div className="flex items-center gap-2 mb-4">
            <div className={`w-3 h-3 rounded-full ${isEditing ? 'bg-blue-500' : 'bg-primary'} animate-pulse shrink-0`} />
            <h2 className="text-[11px] sm:text-sm font-black text-slate-400 uppercase tracking-widest truncate">
-            {isEditing ? "Modo de Edição" : initialData ? "Duplicando Base" : "Nova Proposta"}
+            {isEditing ? "Modo de Edição" : initialData?.items?.length ? "Duplicando Base" : "Nova Proposta"}
           </h2>
         </div>
         <QuoteForm 
