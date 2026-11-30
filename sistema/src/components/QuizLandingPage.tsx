@@ -110,6 +110,9 @@ export const QuizLandingPage = ({ data: pageData }: QuizLandingPageProps) => {
         ...(data.trackingContext ?? { landing_page_id: data.id }),
         event_id: leadEventId.current,
         page_path: window.location.pathname,
+        // Para a API de Conversões casar o lead com o clique/navegador (mesmo event_id do Pixel).
+        fbp: document.cookie.match(/(?:^|; )_fbp=([^;]+)/)?.[1] ?? null,
+        client_user_agent: navigator.userAgent.slice(0, 400),
         quantity,
         total_value,
         first_name: formData.first_name,
