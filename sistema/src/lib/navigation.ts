@@ -13,6 +13,7 @@ import {
   Wallet,
   ShoppingBag,
   MessageCircle,
+  KanbanSquare,
   type LucideIcon,
 } from "lucide-react";
 
@@ -33,7 +34,8 @@ export type NavSectionId =
   | "comissao"
   | "inv-vendas"
   | "inv-dashboard"
-  | "whatsapp";
+  | "whatsapp"
+  | "crm";
 
 export interface NavItem {
   id: NavSectionId;
@@ -60,11 +62,12 @@ const INV_VENDAS: NavItem = { id: "inv-vendas", label: "Vendas", path: "/investi
 const INV_DASHBOARD: NavItem = { id: "inv-dashboard", label: "Dashboard", path: "/investidor/dashboard", icon: LayoutDashboard };
 const INV_NOVO_PEDIDO: NavItem = { id: "novo", label: "Novo pedido", shortLabel: "Novo", path: "/new", icon: Plus };
 const WHATSAPP: NavItem = { id: "whatsapp", label: "WhatsApp", shortLabel: "Zap", path: "/whatsapp", icon: MessageCircle };
+const CRM: NavItem = { id: "crm", label: "CRM", path: "/crm", icon: KanbanSquare };
 const INVESTOR_NAV: NavItem[] = [COMISSAO, INV_VENDAS, INV_DASHBOARD];
 /** Investidor que cadastra pedidos também atende o WhatsApp (no fim, para não mudar a barra principal). */
 const investorNav = (perms: NavPermissions) =>
   perms.canCreateOrders ? [INV_NOVO_PEDIDO, ...INVESTOR_NAV] : INVESTOR_NAV;
-const investorSecondary = (perms: NavPermissions) => (perms.canCreateOrders ? [WHATSAPP] : []);
+const investorSecondary = (perms: NavPermissions) => (perms.canCreateOrders ? [WHATSAPP, CRM] : []);
 const investorOnly = (perms: NavPermissions) => !!perms.isInvestor && !perms.isAdmin;
 
 /** Daily-use destinations. */
@@ -78,6 +81,7 @@ const PRIMARY: NavItem[] = [
 /** Recurring but secondary destinations (live in the "Mais" sheet on mobile). */
 const SECONDARY: NavItem[] = [
   WHATSAPP,
+  CRM,
   { id: "clientes", label: "Clientes", path: "/clients", icon: Users },
   { id: "estoque", label: "Estoque", path: "/inventory", icon: Package },
   { id: "loja", label: "Loja", path: "/loja", icon: Store },

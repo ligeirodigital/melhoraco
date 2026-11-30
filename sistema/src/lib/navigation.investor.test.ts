@@ -27,7 +27,7 @@ describe("investidor que cadastra pedidos", () => {
 describe("WhatsApp na navegação", () => {
   it("investidor que cadastra pedidos acha o WhatsApp no Mais e na barra lateral", () => {
     const perms = { isInvestor: true, isAdmin: false, canCreateOrders: true };
-    expect(getSecondaryNav(perms).map((i) => i.id)).toEqual(["whatsapp"]);
+    expect(getSecondaryNav(perms).map((i) => i.id)).toEqual(["whatsapp", "crm"]);
     expect(getSidebarNav(perms).map((i) => i.path)).toContain("/whatsapp");
   });
 
