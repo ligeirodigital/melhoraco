@@ -3,8 +3,9 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- payloads da Evolution API não têm tipos */
 import postgres from "npm:postgres@3.4.4";
 import {
-  adInfo, fillQuoteTemplate, fillTemplate, firstName, isStopRequest, matchesKeywords, parseHouseNumber, QUOTE_MARKER,
-  type AutomationSettings,
+  adInfo, brlToNumber, cardClosingMessage, detectPayChoice, digitItems, fillFaqAnswer, fillTemplate, firstName,
+  isStopRequest, matchesKeywords, matchFaq, parseHouseNumber, pixClosingMessage, QUOTE_MARKER, quoteValues,
+  renderHousesQuote, type AutomationSettings,
 } from "../_shared/whatsappAutomation.ts";
 import { sendEvolutionMedia, sendEvolutionText } from "../_shared/evolutionSend.ts";
 
@@ -61,19 +62,19 @@ function localPhone(phone: string): string {
  * ou com palavra de interesse. Registra o lead, cria o orçamento e manda a resposta automática
  * (cada parte só se estiver ligada na tela de Automação).
  */
-async function handleInbound(phone: string, pushName: string | null, text: string | null, raw: any, waId: string) {
+async function handleInbound(phone: string, pushName: string | null, text: string | null, raw: any, waId: string, type: string) {
   if (phone.startsWith("lid:")) return;
   const [settings] = await sql`select * from melhoraco.whatsapp_automation where id = 1` as unknown as AutomationSettings[];
   if (!settings) return;
 
-  const [lead] = await sql`select contact_phone, stopped_at, quote_id from melhoraco.whatsapp_leads where contact_phone = ${phone}`;
+  const [lead] = await sql`select * from melhoraco.whatsapp_leads where contact_phone = ${phone}`;
   if (lead) {
     if (lead.stopped_at) return;
     if (isStopRequest(text)) {
       await sql`update melhoraco.whatsapp_leads set stopped_at = now(), stop_reason = 'cliente pediu para parar' where contact_phone = ${phone}`;
       return;
     }
-    if (settings.auto_price_enabled) await autoPrice(phone, text, lead.quote_id, settings);
+    await handleLeadMessage(lead, phone, type, text, settings);
     return;
   }
 
@@ -127,18 +128,76 @@ async function handleInbound(phone: string, pushName: string | null, text: strin
   }
 }
 
-/**
- * Orçamento na hora: lead respondeu com o número da casa e ainda não recebeu orçamento.
- * Calcula 15cm inox (preço e "de" do catálogo), manda a mensagem do /interno e lança o item no orçamento.
- */
-async function autoPrice(phone: string, text: string | null, quoteId: string | null, settings: AutomationSettings) {
-  const house = parseHouseNumber(text);
-  if (!house) return;
-  const [already] = await sql`
-    select 1 from melhoraco.whatsapp_messages
+/** Última mensagem de orçamento ("Seu orçamento Melhoraço") enviada ao contato, pelo robô ou pelo atendente. */
+async function lastQuoteMessage(phone: string): Promise<{ body: string; sent_at: string; automation: string | null } | null> {
+  const [m] = await sql`
+    select body, sent_at, raw->>'automation' as automation from melhoraco.whatsapp_messages
     where contact_phone = ${phone} and direction = 'out'
-      and translate(lower(coalesce(body, '')), 'çã', 'ca') like ${"%" + QUOTE_MARKER + "%"} limit 1`;
-  if (already) return; // já recebeu orçamento: segue com o atendente
+      and translate(lower(coalesce(body, '')), 'çã', 'ca') like ${"%" + QUOTE_MARKER + "%"}
+    order by sent_at desc limit 1`;
+  return (m as any) ?? null;
+}
+
+/** Lead que já está no roteiro mandou mensagem: áudio, número da casa, forma de pagamento ou dúvida. */
+async function handleLeadMessage(lead: any, phone: string, type: string, text: string | null, settings: AutomationSettings) {
+  const quoteMsg = await lastQuoteMessage(phone);
+
+  if (type === "audio") {
+    // Antes do orçamento, pede o número por escrito (uma vez); depois disso, é com o atendente.
+    if (settings.audio_reply_enabled && !quoteMsg && !lead.audio_reply_at) {
+      const sent = await sendEvolutionText(sql, phone, settings.audio_reply_text, { automation: "audio_reply" });
+      if (sent.ok) await sql`update melhoraco.whatsapp_leads set audio_reply_at = now() where contact_phone = ${phone}`;
+    }
+    return;
+  }
+
+  const house = parseHouseNumber(text);
+  if (house) {
+    if (settings.auto_price_enabled) await autoPrice(lead, phone, house.numero, quoteMsg, settings);
+    return;
+  }
+
+  const pay = detectPayChoice(text);
+  if (pay) {
+    if (settings.closing_enabled && quoteMsg && !lead.closing_sent_at) await autoClosing(lead, phone, pay, quoteMsg.body);
+    return;
+  }
+
+  if (settings.faq_enabled) {
+    const entry = matchFaq(text, settings.faq ?? []);
+    if (!entry) return;
+    const lastSent = lead.faq_sent?.[entry.key];
+    if (lastSent && Date.now() - new Date(lastSent).getTime() < 24 * 3_600_000) return; // perguntou de novo: atendente
+    const total = quoteMsg ? brlToNumber(quoteValues(quoteMsg.body).total) : null;
+    const answer = fillFaqAnswer(entry, total);
+    if (!answer) return;
+    await new Promise((r) => setTimeout(r, 3000));
+    const sent = await sendEvolutionText(sql, phone, answer, { automation: `faq_${entry.key}` });
+    if (sent.ok) {
+      await sql`update melhoraco.whatsapp_leads set faq_sent = faq_sent || ${sql.json({ [entry.key]: new Date().toISOString() })} where contact_phone = ${phone}`;
+    }
+  }
+}
+
+/**
+ * Orçamento na hora: lead mandou o número da casa. Primeira casa ou casa nova → manda o orçamento
+ * (somando as casas) e refaz os itens do orçamento, um por algarismo. Mesmo número de novo → nada.
+ * Se o atendente já mandou um orçamento feito à mão, não mexe.
+ */
+async function autoPrice(lead: any, phone: string, numero: string, quoteMsg: { automation: string | null } | null, settings: AutomationSettings) {
+  const houses: string[] = lead.houses ?? [];
+  if (houses.includes(numero)) return; // mesmo número: não faz nada
+  if (quoteMsg && quoteMsg.automation !== "auto_price") return; // orçamento do atendente: é com ele
+  if (houses.length && !settings.multi_house_enabled) return;
+  if (houses.length >= 5) return;
+  if (lead.closing_sent_at) return; // já está fechando: número agora é endereço, não casa nova
+  if (houses.length) {
+    // Casa adicional só enquanto a conversa está com o robô; se o atendente já entrou, é com ele.
+    const [last] = await sql`
+      select raw->>'automation' as automation from melhoraco.whatsapp_messages
+      where contact_phone = ${phone} and direction = 'out' order by sent_at desc limit 1`;
+    if (!last?.automation) return;
+  }
   const [product] = await sql`
     select id, name, price, compare_at_price from melhoraco.products
     where coalesce(hidden, false) = false and name ilike '%15 cm%' and name not ilike '%face%'
@@ -146,24 +205,63 @@ async function autoPrice(phone: string, text: string | null, quoteId: string | n
   if (!product?.price) return;
   const unit = Number(product.price);
   const full = Number(product.compare_at_price ?? product.price);
+  const next = [...houses, numero];
   await new Promise((r) => setTimeout(r, 4000)); // tempo de "calcular"
-  const body = fillQuoteTemplate(settings.price_quote_text, house.numero, house.digitos, unit, full);
-  const sent = await sendEvolutionText(sql, phone, body, { automation: "auto_price", numero: house.numero });
+  const body = renderHousesQuote(settings.price_quote_text, next, unit, full);
+  const sent = await sendEvolutionText(sql, phone, body, { automation: "auto_price", numero, houses: next });
   if (!sent.ok) return console.error("auto-price", sent.error);
-  if (quoteId) {
-    try {
-      const [{ n }] = await sql`select count(*)::int as n from melhoraco.quote_items where quote_id = ${quoteId}`;
-      if (n === 0) {
-        await sql`
+  await sql`update melhoraco.whatsapp_leads set houses = ${next} where contact_phone = ${phone}`;
+  if (!lead.quote_id) return;
+  try {
+    // Só refaz os itens se o orçamento ainda tem apenas itens do robô (15cm); se o atendente editou, preserva.
+    const items = await sql`select product_id from melhoraco.quote_items where quote_id = ${lead.quote_id}`;
+    if (items.some((i: any) => i.product_id !== product.id)) return;
+    await sql.begin(async (tx: any) => {
+      await tx`delete from melhoraco.quote_items where quote_id = ${lead.quote_id}`;
+      for (const it of digitItems(next, product.name)) {
+        await tx`
           insert into melhoraco.quote_items (quote_id, product_id, product_name, quantity, unit_price)
-          values (${quoteId}, ${product.id}, ${product.name}, ${house.digitos}, ${unit})`;
-        await sql`
-          update melhoraco.quotes set notes = coalesce(notes, '') || ${`\nNúmero da casa: ${house.numero} (orçamento automático 15cm)`}, updated_at = now()
-          where id = ${quoteId}`;
+          values (${lead.quote_id}, ${product.id}, ${it.name}, ${it.quantity}, ${unit})`;
       }
-    } catch (e) {
-      console.error("auto-price item", e);
-    }
+      await tx`
+        update melhoraco.quotes set notes = coalesce(notes, '') || ${`\nCasa ${numero} (orçamento automático 15cm)`}, updated_at = now()
+        where id = ${lead.quote_id}`;
+    });
+  } catch (e) {
+    console.error("auto-price items", e);
+  }
+}
+
+/**
+ * Cliente respondeu "pix" ou "cartão" depois do orçamento: manda o fechamento do roteiro.
+ * Pix usa o total da mensagem de orçamento; cartão gera o link da InfinityPay só quando o
+ * orçamento do sistema tem o mesmo total (senão fica com o atendente).
+ */
+async function autoClosing(lead: any, phone: string, method: "pix" | "cartao", quoteBody: string) {
+  const total = brlToNumber(quoteValues(quoteBody).total);
+  if (!total) return;
+  let body: string | null = null;
+  if (method === "pix") {
+    body = pixClosingMessage(total);
+  } else {
+    if (!lead.quote_id) return;
+    const [{ sum }] = await sql`
+      select coalesce(sum(coalesce(quantity, 1) * coalesce(unit_price, 0)), 0)::float as sum
+      from melhoraco.quote_items where quote_id = ${lead.quote_id}`;
+    if (Math.abs(Number(sum) - total) > 0.01) return;
+    const res = await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/melhoraco-infinitypay-create-link`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")}` },
+      body: JSON.stringify({ quoteId: lead.quote_id, redirectUrl: `https://melhoraco.vercel.app/sistema/pedido/${lead.quote_id}/sucesso` }),
+    });
+    const out = await res.json().catch(() => ({}));
+    if (!res.ok || !out?.url) return console.error("card-link", res.status, out?.error);
+    body = cardClosingMessage(total, out.url);
+  }
+  await new Promise((r) => setTimeout(r, 3000));
+  const sent = await sendEvolutionText(sql, phone, body, { automation: `closing_${method}` });
+  if (sent.ok) {
+    await sql`update melhoraco.whatsapp_leads set closing_sent_at = now(), closing_method = ${method} where contact_phone = ${phone}`;
   }
 }
 
@@ -202,7 +300,7 @@ Deno.serve(async (req) => {
           on conflict (wa_message_id) do nothing`;
         // Só mensagens novas (não as de sincronização) disparam a automação.
         if (!fromMe && Date.now() / 1000 - ts < 600) {
-          const job = handleInbound(phone, d.pushName ?? null, text, d, d.key.id).catch((e) => console.error("automation", e));
+          const job = handleInbound(phone, d.pushName ?? null, text, d, d.key.id, type).catch((e) => console.error("automation", e));
           if (typeof EdgeRuntime !== "undefined") EdgeRuntime.waitUntil(job); else await job;
         }
       }

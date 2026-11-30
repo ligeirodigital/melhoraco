@@ -1781,6 +1781,16 @@ export type Database = {
       }
       whatsapp_automation: {
         Row: {
+          audio_reply_enabled: boolean
+          audio_reply_text: string
+          closing_enabled: boolean
+          faq: Json
+          faq_enabled: boolean
+          multi_house_enabled: boolean
+          outreach_enabled: boolean
+          outreach_daily_limit: number
+          recovery_text: string
+          charge_text: string
           a1_minutes: number
           a1_text: string
           a2_media_url: string | null
@@ -1805,6 +1815,16 @@ export type Database = {
           updated_by: string | null
         }
         Insert: {
+          audio_reply_enabled?: boolean
+          audio_reply_text?: string
+          closing_enabled?: boolean
+          faq?: Json
+          faq_enabled?: boolean
+          multi_house_enabled?: boolean
+          outreach_enabled?: boolean
+          outreach_daily_limit?: number
+          recovery_text?: string
+          charge_text?: string
           a1_minutes?: number
           a1_text?: string
           a2_media_url?: string | null
@@ -1829,6 +1849,16 @@ export type Database = {
           updated_by?: string | null
         }
         Update: {
+          audio_reply_enabled?: boolean
+          audio_reply_text?: string
+          closing_enabled?: boolean
+          faq?: Json
+          faq_enabled?: boolean
+          multi_house_enabled?: boolean
+          outreach_enabled?: boolean
+          outreach_daily_limit?: number
+          recovery_text?: string
+          charge_text?: string
           a1_minutes?: number
           a1_text?: string
           a2_media_url?: string | null
@@ -1856,6 +1886,11 @@ export type Database = {
       }
       whatsapp_leads: {
         Row: {
+          houses: string[]
+          faq_sent: Json
+          audio_reply_at: string | null
+          closing_sent_at: string | null
+          closing_method: string | null
           ad_info: Json | null
           auto_reply_at: string | null
           client_id: string | null
@@ -1872,6 +1907,11 @@ export type Database = {
           stopped_at: string | null
         }
         Insert: {
+          houses?: string[]
+          faq_sent?: Json
+          audio_reply_at?: string | null
+          closing_sent_at?: string | null
+          closing_method?: string | null
           ad_info?: Json | null
           auto_reply_at?: string | null
           client_id?: string | null
@@ -1888,6 +1928,11 @@ export type Database = {
           stopped_at?: string | null
         }
         Update: {
+          houses?: string[]
+          faq_sent?: Json
+          audio_reply_at?: string | null
+          closing_sent_at?: string | null
+          closing_method?: string | null
           ad_info?: Json | null
           auto_reply_at?: string | null
           client_id?: string | null
@@ -1979,6 +2024,7 @@ export type Database = {
     Functions: {
       whatsapp_provider: { Args: Record<PropertyKey, never>; Returns: string }
       whatsapp_action_list: { Args: Record<PropertyKey, never>; Returns: Json }
+      whatsapp_dashboard: { Args: { p_days?: number }; Returns: Json }
       approve_public_quote: {
         Args: {
           p_quote_id: string

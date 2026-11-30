@@ -11,6 +11,12 @@ import {
   brlShort,
   renderOutreach,
   withinOutreachHours,
+  matchFaq,
+  fillFaqAnswer,
+  detectPayChoice,
+  renderHousesQuote,
+  digitItems,
+  brlToNumber,
   fillTemplate,
   firstName,
   isStopRequest,
@@ -155,5 +161,57 @@ describe("recuperação de vendas", () => {
     expect(withinOutreachHours(new Date("2026-12-01T12:30:00Z"))).toBe(true); // ter 9h30
     expect(withinOutreachHours(new Date("2026-12-01T11:30:00Z"))).toBe(false); // ter 8h30
     expect(withinOutreachHours(new Date("2026-12-01T22:00:00Z"))).toBe(false); // ter 19h
+  });
+});
+
+describe("robô v2", () => {
+  const faq = [
+    { key: "entrega", label: "", keywords: "na entrega, quando chegar", answer: "Pode sim!" },
+    { key: "caro", label: "", keywords: "caro, desconto", answer: "Entendo!" },
+    { key: "instalacao", label: "", keywords: "instala", answer: "Números: {total}\nTotal: *{total_instalacao}* (3x de {parcela_instalacao})", answer_without_quote: "Instalamos sim!" },
+    { key: "preto", label: "", keywords: "preto", answer: "Temos!", enabled: false },
+  ];
+  it("acha a dúvida do roteiro", () => {
+    expect(matchFaq("Pagar na entrega", faq)?.key).toBe("entrega");
+    expect(matchFaq("achei caro", faq)?.key).toBe("caro");
+    expect(matchFaq("Vocês instalam?", faq)?.key).toBe("instalacao");
+  });
+  it("não confunde e não responde duas dúvidas juntas", () => {
+    expect(matchFaq("Oi, sou a Carolina", faq)).toBeNull();
+    expect(matchFaq("achei caro, e pago na entrega?", faq)).toBeNull();
+    expect(matchFaq("tem preto?", faq)).toBeNull(); // desligada
+  });
+  it("preenche a instalação com o total do orçamento", () => {
+    expect(fillFaqAnswer(faq[2], 177)).toBe("Números: R$177\nTotal: *R$277* (3x de R$92,33)");
+    expect(fillFaqAnswer(faq[2], null)).toBe("Instalamos sim!");
+  });
+  it("entende a forma de pagamento", () => {
+    expect(detectPayChoice("pix")).toBe("pix");
+    expect(detectPayChoice("Pode ser no Pix")).toBe("pix");
+    expect(detectPayChoice("cartão de crédito")).toBe("cartao");
+    expect(detectPayChoice("parcelado")).toBe("cartao");
+    expect(detectPayChoice("pix ou cartão?")).toBeNull();
+    expect(detectPayChoice("bom dia")).toBeNull();
+  });
+  it("orçamento com mais de uma casa", () => {
+    const tpl = "Casa {numero} · {digitos} dígitos · 15cm inox\n\nDe {de} ➜ por *{total}*\n{digitos} dígitos no total";
+    expect(renderHousesQuote(tpl, ["245", "1302"], 59, 90)).toBe(
+      "Casa 245 · 3 dígitos · 15cm inox\nCasa 1302 · 4 dígitos · 15cm inox\n\nDe R$630 ➜ por *R$413*\n7 dígitos no total",
+    );
+  });
+  it("itens por algarismo, somando repetidos", () => {
+    expect(digitItems(["1100"], "Números de inox 15 cm")).toEqual([
+      { name: "Números de inox 15 cm (1)", quantity: 2 },
+      { name: "Números de inox 15 cm (0)", quantity: 2 },
+    ]);
+  });
+});
+
+describe("valores em reais", () => {
+  it("lê o total da mensagem", () => {
+    expect(brlToNumber("R$1.080")).toBe(1080);
+    expect(brlToNumber("R$78,67")).toBe(78.67);
+    expect(brlToNumber("R$236")).toBe(236);
+    expect(brlToNumber(undefined)).toBeNull();
   });
 });

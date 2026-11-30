@@ -15,6 +15,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { reportError } from "@/lib/reportError";
 
 type Settings = Tables<"whatsapp_automation">;
+interface FaqItem { key: string; label: string; keywords: string; answer: string; answer_without_quote?: string; enabled?: boolean }
 const KEY = ["whatsapp-automation"] as const;
 
 function Toggle({ label, hint, checked, onChange, disabled }: { label: string; hint: string; checked: boolean; onChange: (v: boolean) => void; disabled?: boolean }) {
@@ -148,6 +149,11 @@ export function AutomationSettings() {
         <Toggle label="Abertura automática" hint="Responde na hora o lead novo com a abertura do roteiro." checked={form.auto_reply_enabled} onChange={(v) => set("auto_reply_enabled", v)} disabled={ro} />
         <Toggle label="Orçamento automático" hint="Cada lead novo vira cliente + orçamento pendente no sistema." checked={form.auto_quote_enabled} onChange={(v) => set("auto_quote_enabled", v)} disabled={ro} />
         <Toggle label="Orçamento na hora" hint="Lead respondeu com o número da casa: manda o orçamento de 15cm calculado." checked={form.auto_price_enabled} onChange={(v) => set("auto_price_enabled", v)} disabled={ro} />
+        <Toggle label="Respostas de dúvidas" hint="Pagar na entrega, endereço, confiável, preto, instalação… com os textos do roteiro." checked={form.faq_enabled} onChange={(v) => set("faq_enabled", v)} disabled={ro} />
+        <Toggle label="Fechamento Pix/cartão" hint="Cliente responde pix ou cartão depois do orçamento: manda a chave ou o link da InfinityPay." checked={form.closing_enabled} onChange={(v) => set("closing_enabled", v)} disabled={ro} />
+        <Toggle label="Mais de uma casa" hint="Outro número da casa depois do orçamento soma no mesmo orçamento (mesmo número: nada)." checked={form.multi_house_enabled} onChange={(v) => set("multi_house_enabled", v)} disabled={ro} />
+        <Toggle label="Resposta a áudio" hint="Áudio antes do orçamento: pede o número da casa por escrito (uma vez)." checked={form.audio_reply_enabled} onChange={(v) => set("audio_reply_enabled", v)} disabled={ro} />
+        <Toggle label="Recuperação de vendas" hint={`Fila de orçamentos antigos: até ${form.outreach_daily_limit} por dia, seg–sáb 9h–19h.`} checked={form.outreach_enabled} onChange={(v) => set("outreach_enabled", v)} disabled={ro} />
         <Toggle label="Follow-up automático" hint="Manda as mensagens 2 e 4 do roteiro quando o cliente some." checked={form.followup_enabled} onChange={(v) => set("followup_enabled", v)} disabled={ro} />
       </div>
 
@@ -193,6 +199,39 @@ export function AutomationSettings() {
         <Message label="2ª · dia seguinte, a partir das 9h" value={form.b2_text} onChange={(v) => set("b2_text", v)} disabled={ro} />
         <Wait label="3ª mensagem" unit="horas depois da 2ª" value={form.b3_hours} onChange={(v) => set("b3_hours", v)} disabled={ro} />
         <Message label="3ª · última" value={form.b3_text} onChange={(v) => set("b3_text", v)} disabled={ro} />
+      </section>
+
+      <section className="space-y-4">
+        <h3 className="font-black">Dúvidas e objeções (textos do roteiro)</h3>
+        <p className="text-xs text-muted-foreground">
+          O robô responde quando a mensagem do lead tem uma destas palavras e só uma dúvida. Duas dúvidas juntas, ou a mesma pergunta de novo no mesmo dia, ficam com você.
+          Na instalação, {"{total}"}, {"{total_instalacao}"} e {"{parcela_instalacao}"} vêm do último orçamento enviado.
+        </p>
+        {(Array.isArray(form.faq) ? (form.faq as unknown as FaqItem[]) : []).map((item, i) => {
+          const update = (patch: Partial<FaqItem>) => {
+            const list = [...(form.faq as unknown as FaqItem[])];
+            list[i] = { ...list[i], ...patch };
+            set("faq", list as unknown as Settings["faq"]);
+          };
+          return (
+            <div key={item.key} className="rounded-2xl border bg-white p-4 space-y-2">
+              <div className="flex items-center justify-between gap-3">
+                <span className="font-bold">{item.label}</span>
+                <Switch checked={item.enabled !== false} onCheckedChange={(v) => update({ enabled: v })} disabled={ro} />
+              </div>
+              <Input value={item.keywords} onChange={(e) => update({ keywords: e.target.value })} disabled={ro} aria-label={`Palavras de ${item.label}`} />
+              <Textarea rows={Math.min(8, item.answer.split("\n").length + 1)} value={item.answer} onChange={(e) => update({ answer: e.target.value })} disabled={ro} aria-label={`Resposta de ${item.label}`} />
+            </div>
+          );
+        })}
+        <Message label="Resposta a áudio" value={form.audio_reply_text} onChange={(v) => set("audio_reply_text", v)} disabled={ro} />
+      </section>
+
+      <section className="space-y-4">
+        <h3 className="font-black">Recuperação de vendas</h3>
+        <Wait label="Limite" unit="mensagens por dia" value={form.outreach_daily_limit} onChange={(v) => set("outreach_daily_limit", v)} disabled={ro} />
+        <Message label="Orçamento pendente" hint="{total_frase} vira ': *R$177*' quando há valor." value={form.recovery_text} onChange={(v) => set("recovery_text", v)} disabled={ro} />
+        <Message label="Cobrança (aprovado sem pagamento)" value={form.charge_text} onChange={(v) => set("charge_text", v)} disabled={ro} />
       </section>
 
       <section className="space-y-2">

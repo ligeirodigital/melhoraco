@@ -24,6 +24,12 @@ export interface AutomationSettings {
   outreach_daily_limit: number;
   recovery_text: string;
   charge_text: string;
+  faq_enabled: boolean;
+  faq: FaqEntry[];
+  audio_reply_enabled: boolean;
+  audio_reply_text: string;
+  closing_enabled: boolean;
+  multi_house_enabled: boolean;
 }
 
 /** Marca da mensagem de orçamento copiada da página /interno. */
@@ -247,4 +253,94 @@ export function renderOutreach(template: string, name: string, total: number | n
 export function withinOutreachHours(now = new Date()): boolean {
   const local = new Date(now.getTime() - 3 * 3_600_000);
   return local.getUTCDay() !== 0 && local.getUTCHours() >= 9 && local.getUTCHours() < 19;
+}
+
+// ---------- Robô v2: dúvidas do roteiro, fechamento e mais de uma casa ----------
+
+export interface FaqEntry {
+  key: string;
+  label: string;
+  keywords: string;
+  answer: string;
+  answer_without_quote?: string;
+  enabled?: boolean;
+}
+
+/** Palavra-chave como início de palavra; curtas (≤4 letras) só como palavra inteira ("caro" ≠ "carolina"). */
+function hasKeyword(text: string, keyword: string): boolean {
+  const k = strip(keyword.trim());
+  if (!k) return false;
+  const esc = k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const end = k.length <= 4 ? "(?![a-z0-9])" : "";
+  return new RegExp(`(^|[^a-z0-9])${esc}${end}`).test(text);
+}
+
+/** Dúvida do roteiro na mensagem. Nenhuma ou mais de uma (várias perguntas juntas) → atendente. */
+export function matchFaq(text: string | null | undefined, faq: FaqEntry[]): FaqEntry | null {
+  const t = strip(text ?? "");
+  if (!t || t.length > 200) return null;
+  const hits = faq.filter((f) => f.enabled !== false && f.keywords.split(",").some((k) => hasKeyword(t, k)));
+  return hits.length === 1 ? hits[0] : null;
+}
+
+/** Cliente escolheu a forma de pagamento depois do orçamento ("pix", "no cartão", "pode ser crédito"). */
+export function detectPayChoice(text: string | null | undefined): "pix" | "cartao" | null {
+  const t = strip(text ?? "").trim();
+  if (!t || t.length > 40) return null;
+  const pix = /(^|[^a-z])pix([^a-z]|$)/.test(t);
+  const card = /(cartao|credito|debito|parcelad|parcela)/.test(t);
+  if (pix === card) return null; // os dois ou nenhum: atendente
+  return pix ? "pix" : "cartao";
+}
+
+/** Resposta da dúvida com os valores do orçamento (instalação); sem orçamento usa a versão curta. */
+export function fillFaqAnswer(entry: FaqEntry, total: number | null): string | null {
+  const needsTotal = /\{(total|total_instalacao|parcela_instalacao)\}/.test(entry.answer);
+  if (needsTotal && !total) return entry.answer_without_quote || null;
+  const vars: Record<string, string> = total
+    ? { total: brlShort(total), total_instalacao: brlShort(total + 100), parcela_instalacao: brlShort((total + 100) / 3) }
+    : {};
+  return entry.answer.replace(/\{(total|total_instalacao|parcela_instalacao)\}/g, (_m, k: string) => vars[k] ?? "");
+}
+
+/** Mensagem de orçamento com uma ou mais casas: repete a linha do {numero} para cada casa. */
+export function renderHousesQuote(template: string, houses: string[], unit: number, fullUnit: number): string {
+  const digitos = houses.reduce((n, h) => n + h.length, 0);
+  const q = priceQuote(digitos, unit, fullUnit);
+  const lines = template.split("\n").flatMap((line) =>
+    line.includes("{numero}")
+      ? houses.map((h) => line.replace(/\{numero\}/g, () => h).replace(/\{digitos\}/g, () => String(h.length)))
+      : [line],
+  );
+  const vars: Record<string, string> = {
+    digitos: String(digitos), de: brlShort(q.de), total: brlShort(q.total), economia: brlShort(q.economia), parcela: brlShort(q.parcela),
+  };
+  return lines.join("\n").replace(/\{(digitos|de|total|economia|parcela)\}/g, (_m, k: string) => vars[k]);
+}
+
+/** Itens do orçamento no padrão do sistema: um item por algarismo, "Números de inox 15 cm (7)". */
+export function digitItems(houses: string[], productName: string): Array<{ name: string; quantity: number }> {
+  const count = new Map<string, number>();
+  for (const ch of houses.join("")) count.set(ch, (count.get(ch) ?? 0) + 1);
+  return [...count.entries()].map(([ch, quantity]) => ({ name: `${productName} (${ch})`, quantity }));
+}
+
+/** "R$1.080" → 1080; "R$78,67" → 78.67. */
+export function brlToNumber(value: string | null | undefined): number | null {
+  const m = (value ?? "").match(/([\d.]+(?:,\d{1,2})?)/);
+  if (!m) return null;
+  const n = Number(m[1].replace(/\./g, "").replace(",", "."));
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+export const PIX_KEY = "85992753337";
+
+/** Fechamento por Pix (seção 3 do roteiro /interno). */
+export function pixClosingMessage(total: number): string {
+  return `Fechado! 🙌\nTotal: *${brlShort(total)}*\nChave Pix (celular): ${PIX_KEY}\n\nMe manda:\n1️⃣ O comprovante\n2️⃣ Endereço completo com ponto de referência\n\nAssim que cair, já separo o seu 🚚`;
+}
+
+/** Fechamento por cartão com o link de pagamento (seção 3 do roteiro /interno). */
+export function cardClosingMessage(total: number, link: string): string {
+  return `Fechado! 🙌\nTotal: *${brlShort(total)}*, em até 3x de ${brlShort(total / 3)} sem juros.\nLink de pagamento: ${link}\n\nEnquanto isso, me passa o endereço completo com ponto de referência?`;
 }
