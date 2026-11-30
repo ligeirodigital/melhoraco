@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
 import { formatDistanceToNowStrict, format, isToday } from "date-fns";
 import { ptBR } from "date-fns/locale";
-import { ArrowLeft, Bot, Check, CheckCheck, ExternalLink, KeyRound, Loader2, MessageCircle, Pause, Play, Send, User as UserIcon } from "lucide-react";
+import { ArrowLeft, Bot, Check, CheckCheck, ExternalLink, KeyRound, Loader2, MessageCircle, Pause, Play, Search, Send, User as UserIcon } from "lucide-react";
 import { toast } from "sonner";
 import { MainLayout } from "@/components/MainLayout";
 import { ActionList } from "@/components/whatsapp/ActionList";
@@ -22,7 +22,12 @@ import { cn } from "@/lib/utils";
 import { reportError, toErrorMessage } from "@/lib/reportError";
 import {
   awaitingReply,
+  conversationFilters,
   digits,
+  INBOX_FILTERS,
+  matchesSearch,
+  type InboxFilter,
+  type InboxLead,
   formatWaPhone,
   groupConversations,
   phoneKey,
@@ -32,6 +37,8 @@ import {
 } from "@/lib/whatsappInbox";
 
 const MESSAGES_KEY = ["whatsapp-messages"] as const;
+// "automation" (vem do raw) marca as mensagens do robô; string solta evita a inferência profunda de tipos.
+const MESSAGE_COLUMNS: string = "id, direction, contact_phone, contact_name, body, message_type, status, sent_at, automation:raw->>automation";
 
 function timeLabel(iso: string | null) {
   if (!iso) return "";
@@ -84,12 +91,19 @@ function ConversationList({
   selected,
   onSelect,
   clientsByKey,
+  tagsByPhone,
+  filtered,
 }: {
   conversations: WaConversation[];
   selected: string | null;
   onSelect: (phone: string) => void;
   clientsByKey: Map<string, { id: string; name: string }>;
+  tagsByPhone: Map<string, Set<InboxFilter>>;
+  filtered: boolean;
 }) {
+  if (!conversations.length && filtered) {
+    return <div className="p-8 text-center text-sm text-muted-foreground">Nenhuma conversa neste filtro.</div>;
+  }
   if (!conversations.length) {
     return (
       <div className="p-8 text-center text-sm text-muted-foreground">
@@ -103,6 +117,7 @@ function ConversationList({
       {conversations.map((c) => {
         const client = clientsByKey.get(phoneKey(c.phone));
         const waiting = awaitingReply(c);
+        const tags = tagsByPhone.get(c.phone);
         return (
           <li key={c.phone}>
             <button
@@ -128,6 +143,14 @@ function ConversationList({
                   </span>
                   {waiting && <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 shrink-0" aria-label="Aguardando resposta" />}
                 </div>
+                {tags && (tags.has("humano") || tags.has("robo") || tags.has("pausado") || tags.has("anuncio")) && (
+                  <div className="flex flex-wrap gap-1 mt-1 text-[10px] font-bold">
+                    {tags.has("humano") && <span className="rounded bg-amber-100 text-amber-800 px-1.5 py-0.5">Aguardando atendente</span>}
+                    {tags.has("robo") && <span className="rounded bg-emerald-50 text-emerald-700 px-1.5 py-0.5">Robô</span>}
+                    {tags.has("pausado") && <span className="rounded bg-slate-100 text-slate-600 px-1.5 py-0.5">Robô pausado</span>}
+                    {tags.has("anuncio") && <span className="rounded bg-blue-50 text-blue-700 px-1.5 py-0.5">Anúncio</span>}
+                  </div>
+                )}
               </div>
             </button>
           </li>
@@ -337,6 +360,8 @@ export default function WhatsAppPage() {
   // Vindo do CRM (?phone=55...): abre direto a conversa do cliente.
   const [selected, setSelected] = useState<string | null>(() => searchParams.get("phone"));
   const [tab, setTab] = useState<"conversas" | "hoje" | "resultados" | "automacao">("conversas");
+  const [filter, setFilter] = useState<InboxFilter>(() => (searchParams.get("phone") ? "todas" : "nao_respondidas"));
+  const [search, setSearch] = useState("");
 
   const messages = useQuery({
     queryKey: MESSAGES_KEY,
@@ -347,12 +372,12 @@ export default function WhatsAppPage() {
     queryFn: async () => {
       const { data, error } = await supabase
         .from("whatsapp_messages")
-        .select("id, direction, contact_phone, contact_name, body, message_type, status, sent_at")
+        .select(MESSAGE_COLUMNS)
         .not("sent_at", "is", null)
         .order("sent_at", { ascending: false })
         .limit(2000);
       if (error) throw error;
-      return (data ?? []) as WaMessage[];
+      return (data ?? []) as unknown as WaMessage[];
     },
   });
 
@@ -362,6 +387,18 @@ export default function WhatsAppPage() {
     refetchInterval: 60_000, // leads novos viram cliente automaticamente
     queryFn: async () => {
       const { data, error } = await supabase.from("clients").select("id, name, phone");
+      if (error) throw error;
+      return data ?? [];
+    },
+  });
+
+  // Leads do robô: quem está com a automação, pausado ou veio do anúncio (para os filtros).
+  const leads = useQuery({
+    queryKey: ["whatsapp-leads-filter"],
+    enabled: !!user,
+    refetchInterval: 30_000,
+    queryFn: async () => {
+      const { data, error } = await supabase.from("whatsapp_leads").select("contact_phone, stopped_at, from_ad");
       if (error) throw error;
       return data ?? [];
     },
@@ -402,9 +439,31 @@ export default function WhatsAppPage() {
     return map;
   }, [clients.data]);
 
+  // Recalcula os filtros a cada minuto ("aguardando atendente" depende do tempo parado).
+  const [now, setNow] = useState(() => new Date());
   useEffect(() => {
-    if (!isMobile && !selected && conversations.length) setSelected(conversations[0].phone);
-  }, [isMobile, selected, conversations]);
+    const id = setInterval(() => setNow(new Date()), 60_000);
+    return () => clearInterval(id);
+  }, []);
+  const tagsByPhone = useMemo(() => {
+    const leadByPhone = new Map<string, InboxLead>((leads.data ?? []).map((l) => [l.contact_phone, l]));
+    return new Map(conversations.map((c) => [c.phone, conversationFilters(c, leadByPhone.get(c.phone), now)]));
+  }, [conversations, leads.data, now]);
+  const filterCounts = useMemo(() => {
+    const counts = new Map<InboxFilter, number>();
+    for (const tags of tagsByPhone.values()) for (const t of tags) counts.set(t, (counts.get(t) ?? 0) + 1);
+    return counts;
+  }, [tagsByPhone]);
+  const visible = useMemo(
+    () => conversations.filter((c) =>
+      tagsByPhone.get(c.phone)?.has(filter) &&
+      matchesSearch(c, search, clientsByKey.get(phoneKey(c.phone))?.name)),
+    [conversations, tagsByPhone, filter, search, clientsByKey],
+  );
+
+  useEffect(() => {
+    if (!isMobile && !selected && visible.length) setSelected(visible[0].phone);
+  }, [isMobile, selected, visible]);
 
   const current = conversations.find((c) => c.phone === selected) ?? null;
   const waiting = conversations.filter(awaitingReply).length;
@@ -469,12 +528,47 @@ export default function WhatsAppPage() {
         <div className="flex-1 min-h-[60vh] rounded-3xl border bg-white overflow-hidden grid md:grid-cols-[340px_1fr]">
           {showList && (
             <div className={cn("overflow-y-auto border-r", isMobile && "h-full")}>
+              <div className="sticky top-0 z-10 bg-white border-b p-2 space-y-2">
+                <div className="relative">
+                  <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+                  <Input className="pl-9 h-9" placeholder="Buscar nome ou telefone" value={search} onChange={(e) => setSearch(e.target.value)} />
+                </div>
+                <div className="flex gap-1.5 overflow-x-auto pb-0.5 -mx-0.5 px-0.5" role="tablist" aria-label="Filtrar conversas">
+                  {INBOX_FILTERS.map((f) => {
+                    const n = filterCounts.get(f.id) ?? 0;
+                    return (
+                      <button
+                        key={f.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={filter === f.id}
+                        title={f.hint}
+                        onClick={() => setFilter(f.id)}
+                        className={cn(
+                          "shrink-0 rounded-full border px-3 py-1 text-xs font-bold whitespace-nowrap",
+                          filter === f.id ? "bg-slate-900 text-white border-slate-900" : "bg-white text-slate-600 hover:bg-slate-50",
+                        )}
+                      >
+                        {f.label}
+                        <span className={cn("ml-1.5 tabular-nums", filter === f.id ? "text-white/70" : f.id === "humano" && n ? "text-amber-600" : "text-slate-400")}>{n}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
               {messages.isLoading ? (
                 <div className="p-4 space-y-3">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-14 w-full" />)}</div>
               ) : messages.error ? (
                 <div className="p-6 text-sm text-destructive">Não foi possível carregar as conversas.</div>
               ) : (
-                <ConversationList conversations={conversations} selected={selected} onSelect={setSelected} clientsByKey={clientsByKey} />
+                <ConversationList
+                  conversations={visible}
+                  selected={selected}
+                  onSelect={setSelected}
+                  clientsByKey={clientsByKey}
+                  tagsByPhone={tagsByPhone}
+                  filtered={filter !== "todas" || !!search.trim()}
+                />
               )}
             </div>
           )}

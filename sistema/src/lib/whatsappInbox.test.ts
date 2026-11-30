@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { awaitingReply, formatWaPhone, groupConversations, phoneKey, windowHoursLeft, type WaMessage } from "./whatsappInbox";
+import { awaitingReply, conversationFilters, formatWaPhone, groupConversations, matchesSearch, phoneKey, windowHoursLeft, type WaMessage } from "./whatsappInbox";
 
 const msg = (over: Partial<WaMessage>): WaMessage => ({
   id: Math.random().toString(36),
@@ -45,5 +45,37 @@ describe("caixa de entrada do WhatsApp", () => {
     expect(formatWaPhone("5585999998888")).toBe("(85) 99999-8888");
     expect(formatWaPhone("558599998888")).toBe("(85) 9999-8888");
     expect(formatWaPhone("16315551181")).toBe("+16315551181");
+  });
+});
+
+describe("filtros da lista", () => {
+  const now = new Date("2026-11-30T15:00:00Z");
+  const conv = (direction: "in" | "out", minutesAgo: number, automation: string | null = null) =>
+    groupConversations([msg({ contact_phone: "5585999990000", direction, automation, sent_at: new Date(now.getTime() - minutesAgo * 60_000).toISOString() })])[0];
+  const lead = { stopped_at: null, from_ad: true };
+
+  it("cliente sem lead esperando: não respondida e aguardando atendente", () => {
+    const f = conversationFilters(conv("in", 1), undefined, now);
+    expect([...f].sort()).toEqual(["humano", "nao_respondidas", "todas"]);
+  });
+  it("lead do robô que acabou de escrever fica com o robô; depois de 3 min vai para o atendente", () => {
+    expect(conversationFilters(conv("in", 1), lead, now).has("robo")).toBe(true);
+    expect(conversationFilters(conv("in", 1), lead, now).has("humano")).toBe(false);
+    expect(conversationFilters(conv("in", 5), lead, now).has("humano")).toBe(true);
+  });
+  it("robô pausado: cliente esperando vai direto para o atendente", () => {
+    const f = conversationFilters(conv("in", 1), { stopped_at: now.toISOString(), from_ad: false }, now);
+    expect(f.has("humano") && f.has("pausado")).toBe(true);
+  });
+  it("última mensagem do robô: aguardando cliente e com o robô", () => {
+    const f = conversationFilters(conv("out", 30, "auto_price"), lead, now);
+    expect(f.has("cliente") && f.has("robo") && f.has("anuncio")).toBe(true);
+    expect(conversationFilters(conv("out", 30, null), lead, now).has("robo")).toBe(false);
+  });
+  it("busca por nome ou dígitos do telefone", () => {
+    const c = conv("in", 1);
+    expect(matchesSearch(c, "9999", null)).toBe(true);
+    expect(matchesSearch(c, "maria", "Maria Silva")).toBe(true);
+    expect(matchesSearch(c, "joão", "Maria Silva")).toBe(false);
   });
 });
