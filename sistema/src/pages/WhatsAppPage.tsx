@@ -137,11 +137,14 @@ function Thread({
   conversation,
   client,
   canSend,
+  provider,
   onBack,
 }: {
   conversation: WaConversation;
   client?: { id: string; name: string };
   canSend: boolean;
+  /** 'cloud' = API oficial (janela de 24h); 'evolution' = WhatsApp Web, sem janela. */
+  provider: string;
   onBack?: () => void;
 }) {
   const { session } = useAuth();
@@ -150,7 +153,8 @@ function Thread({
   const [sending, setSending] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
   const hoursLeft = windowHoursLeft(conversation.lastInboundAt);
-  const open = hoursLeft > 0;
+  const viaWeb = provider === "evolution";
+  const open = viaWeb ? !!conversation.lastInboundAt : hoursLeft > 0;
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ block: "end" });
@@ -229,7 +233,11 @@ function Thread({
       </div>
 
       <footer className="border-t bg-white p-3 space-y-2">
-        {open ? (
+        {viaWeb ? (
+          <p className="text-[11px] text-muted-foreground">
+            Conectado pelo WhatsApp do celular: a resposta sai do número da loja e aparece também no aparelho.
+          </p>
+        ) : open ? (
           <p className="text-[11px] text-muted-foreground">
             Janela de atendimento aberta por mais {Math.floor(hoursLeft)}h{" "}
             {conversation.lastInboundAt && `(última mensagem do cliente ${formatDistanceToNowStrict(new Date(conversation.lastInboundAt), { locale: ptBR, addSuffix: true })})`}.
@@ -254,7 +262,7 @@ function Thread({
                 void send();
               }
             }}
-            placeholder={canSend ? (open ? "Escreva a resposta… (Enter envia, Shift+Enter quebra linha)" : "Janela fechada") : "Envio ainda não conectado"}
+            placeholder={canSend ? (open ? "Escreva a resposta… (Enter envia, Shift+Enter quebra linha)" : viaWeb ? "Aguardando o cliente escrever" : "Janela fechada") : "Envio ainda não conectado"}
             disabled={!open || !canSend || sending}
             className="resize-none"
           />
@@ -300,6 +308,17 @@ export default function WhatsAppPage() {
     },
   });
 
+  const provider = useQuery({
+    queryKey: ["whatsapp-provider"],
+    enabled: !!user,
+    queryFn: async () => {
+      const { data, error } = await supabase.rpc("whatsapp_provider");
+      if (error) throw error;
+      return (data as string | null) ?? "cloud";
+    },
+  });
+  const providerName = provider.data ?? "cloud";
+
   const config = useQuery({
     queryKey: ["whatsapp-config"],
     enabled: !!user && isAdmin,
@@ -331,7 +350,7 @@ export default function WhatsAppPage() {
   const current = conversations.find((c) => c.phone === selected) ?? null;
   const waiting = conversations.filter(awaitingReply).length;
   // Não-admin não enxerga app_secrets; o servidor confirma a configuração na hora de enviar.
-  const canSend = isAdmin ? !!config.data?.hasToken : true;
+  const canSend = providerName === "evolution" ? true : isAdmin ? !!config.data?.hasToken : true;
 
   const showList = !isMobile || !current;
   const showThread = !!current && (!isMobile || !!selected);
@@ -351,7 +370,7 @@ export default function WhatsAppPage() {
           </div>
         </header>
 
-        {isAdmin && config.data && !config.data.hasToken && <ConnectCard onSaved={() => config.refetch()} />}
+        {isAdmin && providerName === "cloud" && config.data && !config.data.hasToken && <ConnectCard onSaved={() => config.refetch()} />}
 
         <div className="flex-1 min-h-[60vh] rounded-3xl border bg-white overflow-hidden grid md:grid-cols-[340px_1fr]">
           {showList && (
@@ -371,6 +390,7 @@ export default function WhatsAppPage() {
               conversation={current}
               client={clientsByKey.get(phoneKey(current.phone))}
               canSend={canSend}
+              provider={providerName}
               onBack={isMobile ? () => setSelected(null) : undefined}
             />
           ) : (
