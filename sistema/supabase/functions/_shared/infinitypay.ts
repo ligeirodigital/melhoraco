@@ -208,7 +208,11 @@ export async function confirmPayment(
   return { status: "paid", quoteId: quote.id };
 }
 
-/** Validação de consistência antes de confirmar via webhook. */
+/**
+ * Validação de consistência antes de confirmar via webhook.
+ * A InfinitePay manda `amount` (valor do pedido) e `paid_amount` (o que o cliente pagou, que no cartão
+ * parcelado inclui os juros). O pedido confere pelo `amount`; o pago só não pode ser menor que ele.
+ */
 export function validateWebhookConsistency(
   expected: {
     amount?: number | null;
@@ -216,17 +220,26 @@ export function validateWebhookConsistency(
     transaction_nsu?: string | null;
   },
   received: {
+    amount?: number | null;
     paidAmount?: number | null;
     invoiceSlug?: string | null;
     transactionNsu?: string | null;
   },
 ): { ok: boolean; reason?: string } {
+  const orderAmount = received.amount ?? received.paidAmount;
+  if (
+    expected.amount != null &&
+    orderAmount != null &&
+    Math.abs(Number(expected.amount) - Number(orderAmount)) > 0.01
+  ) {
+    return { ok: false, reason: "amount_mismatch" };
+  }
   if (
     expected.amount != null &&
     received.paidAmount != null &&
-    Math.abs(Number(expected.amount) - Number(received.paidAmount)) > 0.01
+    Number(received.paidAmount) < Number(expected.amount) - 0.01
   ) {
-    return { ok: false, reason: "amount_mismatch" };
+    return { ok: false, reason: "paid_less_than_amount" };
   }
   if (
     expected.invoice_slug &&

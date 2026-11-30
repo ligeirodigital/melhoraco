@@ -51,6 +51,7 @@ export async function createPaymentLink(params: CreatePaymentParams) {
       status: "pending",
       payment_link: data.url,
       checkout_url: data.checkout_url,
+      short_url: data.short_url ?? null,
       order_nsu: data.order_nsu,
       invoice_slug: data.invoice_slug,
       qr_code: data.qr_code,

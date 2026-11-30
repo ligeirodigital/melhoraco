@@ -22,6 +22,7 @@ const ResellerLP = lazy(() => import("./pages/ResellerLP"));
 const PaymentDiagnostics = lazy(() => import("./pages/PaymentDiagnostics"));
 const SandboxCheckout = lazy(() => import("./pages/SandboxCheckout"));
 const OrderSuccessPage = lazy(() => import("./pages/OrderSuccessPage"));
+const PayLinkPage = lazy(() => import("./pages/PayLinkPage"));
 const PublicGalleryPage = lazy(() => import("./pages/PublicGalleryPage"));
 const AgendaPage = lazy(() => import("./pages/AgendaPage"));
 const WhatsAppPage = lazy(() => import("./pages/WhatsAppPage"));
@@ -102,6 +103,7 @@ const App = () => (
               <Route path="/auth" element={<AuthPage />} />
               <Route path="/revendedores" element={<ResellerLP />} />
               <Route path="/p/:slug" element={<ErrorBoundary scope="public-page"><PublicPage /></ErrorBoundary>} />
+              <Route path="/pagar/:code" element={<ErrorBoundary scope="pay-link"><PayLinkPage /></ErrorBoundary>} />
               <Route path="/projetos" element={<ErrorBoundary scope="public-gallery"><PublicGalleryPage /></ErrorBoundary>} />
               <Route path="/sandbox/pay/:quoteId" element={<SandboxCheckout />} />
               <Route path="/pedido/:id/sucesso" element={<OrderSuccessPage />} />
