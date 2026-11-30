@@ -225,6 +225,55 @@ export function parseHouseNumber(text: string | null | undefined): { numero: str
   return { numero, digitos: numero.length };
 }
 
+/** Número da casa com tamanho maior ("7630 20cm", "casa 245 de 30 cm"): orçamento sob medida pelo catálogo. */
+export function parseSizedHouse(text: string | null | undefined): { numero: string; size: 20 | 30 } | null {
+  const raw = (text ?? "").trim();
+  if (!raw || raw.length > 40) return null;
+  const lower = strip(raw);
+  const sizes = [...lower.matchAll(/\b(20|30)\s*(cm|centimetros?)\b/g)].map((m) => Number(m[1]));
+  if (sizes.length !== 1) return null;
+  const rest = lower.replace(/\b(20|30)\s*(cm|centimetros?)\b/, " ").replace(/\b(de|no|na|tamanho|com)\b/g, " ");
+  const house = parseHouseNumber(rest);
+  return house ? { numero: house.numero, size: sizes[0] as 20 | 30 } : null;
+}
+
+/** Orçamento de 20/30 cm: {numero}, {digitos}, {tamanho}, {total} e {parcela}. */
+export function renderSizeQuote(template: string, numero: string, size: number, unit: number): string {
+  const digitos = numero.length;
+  const total = digitos * unit;
+  const vars: Record<string, string> = {
+    numero, digitos: String(digitos), tamanho: `${size}cm`, total: brlShort(total), parcela: brlShort(total / 3),
+  };
+  return template.replace(/\{(numero|digitos|tamanho|total|parcela)\}/g, (_m, k: string) => vars[k]);
+}
+
+/** Oferta de sinal de 50%: {sinal}, {restante} e {link}. */
+export function renderDeposit(template: string, total: number, link: string): string {
+  const sinal = Math.round(total * 50) / 100;
+  return template
+    .replace(/\{sinal\}/g, () => brlShort(sinal))
+    .replace(/\{restante\}/g, () => brlShort(Math.round((total - sinal) * 100) / 100))
+    .replace(/\{link\}/g, () => link);
+}
+
+/**
+ * Resposta da IA (JSON pedido no prompt): só vale com {"confiante": true, "resposta": "..."} e texto curto.
+ * Qualquer coisa fora disso → null (fica com o atendente).
+ */
+export function parseAiAnswer(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const m = raw.match(/\{[\s\S]*\}/);
+  if (!m) return null;
+  try {
+    const o = JSON.parse(m[0]);
+    const text = typeof o.resposta === "string" ? o.resposta.trim() : "";
+    if (o.confiante !== true || !text || text.length > 700) return null;
+    return text;
+  } catch {
+    return null;
+  }
+}
+
 /** R$177 / R$1.080 / R$78,67 — sem centavos quando é valor redondo, como no /interno. */
 export function brlShort(value: number): string {
   const cents = Math.round(value * 100);

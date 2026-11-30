@@ -152,6 +152,12 @@ async function handleLeadMessage(lead: any, phone: string, type: string, text: s
     return;
   }
 
+  const sized = parseSizedHouse(text);
+  if (sized) {
+    if (settings.auto_price_enabled) await autoSizePrice(lead, phone, sized.numero, sized.size, quoteMsg, settings);
+    return;
+  }
+
   const house = parseHouseNumber(text);
   if (house) {
     if (settings.auto_price_enabled) await autoPrice(lead, phone, house.numero, quoteMsg, settings);
@@ -166,12 +172,20 @@ async function handleLeadMessage(lead: any, phone: string, type: string, text: s
 
   if (settings.faq_enabled) {
     const entry = matchFaq(text, settings.faq ?? []);
-    if (!entry) return;
+    if (!entry) {
+      if (settings.ai_reply_enabled) await aiReply(lead, phone, text, quoteMsg, settings);
+      return;
+    }
     const lastSent = lead.faq_sent?.[entry.key];
     if (lastSent && Date.now() - new Date(lastSent).getTime() < 24 * 3_600_000) return; // perguntou de novo: atendente
     const total = quoteMsg ? brlToNumber(quoteValues(quoteMsg.body).total) : null;
-    const answer = fillFaqAnswer(entry, total);
+    let answer = fillFaqAnswer(entry, total);
     if (!answer) return;
+    if (entry.key === "entrega" && settings.deposit_enabled && total && lead.quote_id) {
+      // Quer pagar na entrega: oferece também garantir com 50% de sinal pelo link.
+      const link = await createLinkFor(lead.quote_id, "sinal");
+      if (link) answer = `${answer}\n\n${renderDeposit(settings.deposit_text, total, link)}`;
+    }
     await new Promise((r) => setTimeout(r, 3000));
     const sent = await sendEvolutionText(sql, phone, answer, { automation: `faq_${entry.key}` });
     if (sent.ok) {
@@ -230,6 +244,114 @@ async function autoPrice(lead: any, phone: string, numero: string, quoteMsg: { a
     });
   } catch (e) {
     console.error("auto-price items", e);
+  }
+}
+
+/** Link curto de pagamento do orçamento (total ou sinal de 50%). */
+async function createLinkFor(quoteId: string, kind: "total" | "sinal" = "total"): Promise<string | null> {
+  const res = await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/melhoraco-infinitypay-create-link`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")}` },
+    body: JSON.stringify({ quoteId, kind, redirectUrl: `https://melhoraco.vercel.app/sistema/pedido/${quoteId}/sucesso` }),
+  });
+  const out = await res.json().catch(() => ({}));
+  if (!res.ok || !out?.url) {
+    console.error("payment-link", kind, res.status, out?.error);
+    return null;
+  }
+  return out.short_url || out.url;
+}
+
+/** Orçamento de 20/30 cm pelo preço do catálogo (só a primeira casa, enquanto a conversa está com o robô). */
+async function autoSizePrice(lead: any, phone: string, numero: string, size: number, quoteMsg: { automation: string | null } | null, settings: AutomationSettings) {
+  if ((lead.houses ?? []).length || lead.closing_sent_at) return; // já tem orçamento: é com o atendente
+  if (quoteMsg && quoteMsg.automation !== "auto_price") return;
+  const [product] = await sql`
+    select id, name, price from melhoraco.products
+    where coalesce(hidden, false) = false and name ilike ${`%${size} cm%`} and name not ilike '%face%'
+    order by sort_order nulls last limit 1`;
+  if (!product?.price) return;
+  const unit = Number(product.price);
+  await new Promise((r) => setTimeout(r, 4000));
+  let body = renderSizeQuote(settings.size_quote_text, numero, size, unit);
+  if (lead.referral_code) body += `\n\n${referralLine(lead.referral_code, Math.round(numero.length * unit * 90) / 100)}`;
+  const sent = await sendEvolutionText(sql, phone, body, { automation: "auto_price", numero, size });
+  if (!sent.ok) return console.error("size-price", sent.error);
+  await sql`update melhoraco.whatsapp_leads set houses = ${[numero]} where contact_phone = ${phone}`;
+  if (!lead.quote_id) return;
+  try {
+    await sql.begin(async (tx: any) => {
+      await tx`delete from melhoraco.quote_items where quote_id = ${lead.quote_id}`;
+      for (const it of digitItems([numero], product.name)) {
+        await tx`
+          insert into melhoraco.quote_items (quote_id, product_id, product_name, quantity, unit_price)
+          values (${lead.quote_id}, ${product.id}, ${it.name}, ${it.quantity}, ${unit})`;
+      }
+      await tx`
+        update melhoraco.quotes set notes = coalesce(notes, '') || ${`\nCasa ${numero} (orçamento automático ${size}cm)`}, updated_at = now()
+        where id = ${lead.quote_id}`;
+    });
+    if (lead.referral_code) await applyReferralDiscount(lead.quote_id, lead.referral_code);
+  } catch (e) {
+    console.error("size-price items", e);
+  }
+}
+
+/**
+ * Dúvida fora do roteiro: pergunta à IA (Groq, plano gratuito) com a base de conhecimento da tela de
+ * Automação. Só responde quando a IA diz que tem certeza; no máximo 3 respostas por contato em 24h.
+ */
+async function aiReply(lead: any, phone: string, text: string | null, quoteMsg: { body: string } | null, settings: AutomationSettings) {
+  const question = (text ?? "").trim();
+  if (question.length < 8 || question.length > 400 || lead.closing_sent_at) return;
+  const [{ n }] = await sql`
+    select count(*)::int as n from melhoraco.whatsapp_messages
+    where contact_phone = ${phone} and direction = 'out' and raw->>'automation' = 'ai' and sent_at > now() - interval '24 hours'`;
+  if (n >= 3) return;
+  const key = await appSecret(sql, "groq_api_key");
+  if (!key) return;
+  const history = await sql`
+    select direction, body from melhoraco.whatsapp_messages
+    where contact_phone = ${phone} and body is not null order by sent_at desc limit 8`;
+  const conversa = [...history].reverse().map((m: any) => `${m.direction === "in" ? "Cliente" : "Loja"}: ${String(m.body).slice(0, 300)}`).join("\n");
+  const total = quoteMsg ? quoteValues(quoteMsg.body).total : null;
+  const system = [
+    "Você é atendente da Melhoraço no WhatsApp. Responda em português do Brasil, curto (até 3 frases), simpático.",
+    "Regras:",
+    "1) Use SOMENTE fatos escritos em INFORMAÇÕES. Nunca deduza, nunca diga que a loja NÃO faz algo que não esteja escrito.",
+    "2) Se QUALQUER parte da mensagem não for respondida pelas INFORMAÇÕES, responda confiante=false.",
+    "3) Pedido de desconto, negociação de preço, reclamação, saudação, endereço ou dados pessoais: confiante=false.",
+    "4) Mais de uma pergunta na mesma mensagem: só confiante=true se TODAS estiverem nas INFORMAÇÕES.",
+    "5) Nunca peça dados de cartão.",
+    'Responda APENAS com JSON: {"confiante": true|false, "resposta": "texto"}',
+    "",
+    "INFORMAÇÕES:",
+    settings.ai_knowledge,
+    total ? `Orçamento atual do cliente: ${total}.` : "",
+  ].join("\n");
+  try {
+    const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: "openai/gpt-oss-120b",
+        temperature: 0.1,
+        max_tokens: 800,
+        response_format: { type: "json_object" },
+        messages: [
+          { role: "system", content: system },
+          { role: "user", content: `Conversa até agora:\n${conversa}\n\nÚltima mensagem do cliente: ${question}` },
+        ],
+      }),
+    });
+    const out = await res.json().catch(() => ({}));
+    if (!res.ok) return console.error("ai-reply", res.status, out?.error?.message);
+    const answer = parseAiAnswer(out?.choices?.[0]?.message?.content);
+    if (!answer) return;
+    await new Promise((r) => setTimeout(r, 2500));
+    await sendEvolutionText(sql, phone, answer, { automation: "ai", question: question.slice(0, 200) });
+  } catch (e) {
+    console.error("ai-reply", e);
   }
 }
 

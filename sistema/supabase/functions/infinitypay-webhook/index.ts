@@ -57,6 +57,57 @@ async function verifyWithInfinityPay(params: {
   }
 }
 
+/** Sinal pago pelo link de 50%: confere com o link, consulta a InfinitePay e lança em quote_payments. */
+async function handleDeposit(supabase: any, p: {
+  orderNsu: string; amountReais: number | null; paidAmountReais: number | null; invoiceSlug: string | null;
+  transactionNsu: string | null; captureMethod: string | null; receiptUrl: string | null; payload: any;
+}) {
+  const { data: tx } = await supabase
+    .from("payment_transactions")
+    .select("id, quote_id, amount, status, metadata, user_id")
+    .eq("order_nsu", p.orderNsu)
+    .eq("provider", "infinitypay")
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (!tx) return jsonResponse({ ok: false, error: "deposit_not_found" }, 404);
+  await logPaymentEvent(supabase, tx.quote_id, "webhook_received", "webhook", p.payload);
+  if (tx.status === "paid") return jsonResponse({ ok: true, status: "already_paid" });
+  const check = validateWebhookConsistency(
+    { amount: Number(tx.amount), invoice_slug: null },
+    { amount: p.amountReais, paidAmount: p.paidAmountReais, invoiceSlug: p.invoiceSlug },
+  );
+  if (!check.ok) {
+    await logPaymentEvent(supabase, tx.quote_id, "webhook_rejected", "webhook", { reason: check.reason, payload: p.payload });
+    return jsonResponse({ ok: false, error: check.reason }, 409);
+  }
+  const handle = tx.metadata?.handle as string | undefined;
+  if (handle && (p.transactionNsu || p.invoiceSlug)) {
+    const verify = await verifyWithInfinityPay({ handle, orderNsu: p.orderNsu, transactionNsu: p.transactionNsu, invoiceSlug: p.invoiceSlug });
+    if (!verify.ok || !verify.paid) {
+      await logPaymentEvent(supabase, tx.quote_id, "webhook_verification_failed", "webhook", { reason: verify.reason ?? "not_paid_upstream", payload: p.payload });
+      return jsonResponse({ ok: false, error: "verification_failed" }, 401);
+    }
+  }
+  const nowIso = new Date().toISOString();
+  await supabase.from("payment_transactions").update({
+    status: "paid", paid_amount: p.amountReais ?? Number(tx.amount), transaction_nsu: p.transactionNsu, invoice_slug: p.invoiceSlug,
+    capture_method: p.captureMethod, confirmed_source: "webhook", checked_at: nowIso, webhook_received_at: nowIso,
+    metadata: { ...(tx.metadata || {}), receipt_url: p.receiptUrl, raw: p.payload },
+  }).eq("id", tx.id);
+  const { data: quote } = await supabase.from("quotes").select("id, user_id").eq("id", tx.quote_id).maybeSingle();
+  await supabase.from("quote_payments").insert({
+    quote_id: tx.quote_id, user_id: quote?.user_id ?? tx.user_id, kind: "sinal", amount: Number(tx.amount),
+    paid_at: nowIso, method: "sinal_entrega", note: `Sinal pelo link InfinitePay (${p.captureMethod ?? "pagamento"})`,
+  });
+  const { data: stage } = await supabase.from("pipeline_stages").select("id").eq("name", "Vai pagar na entrega").maybeSingle();
+  await supabase.from("quotes")
+    .update({ status: "aprovado", updated_at: nowIso, ...(stage?.id ? { pipeline_stage_id: stage.id } : {}) } as any)
+    .eq("id", tx.quote_id);
+  await logPaymentEvent(supabase, tx.quote_id, "deposit_confirmed", "webhook", { amount: tx.amount, transactionNsu: p.transactionNsu });
+  return jsonResponse({ ok: true, status: "deposit_paid" });
+}
+
 serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
 
@@ -111,6 +162,13 @@ serve(async (req) => {
 
     if (!orderNsu) {
       return jsonResponse({ error: "order_nsu ausente" }, 400);
+    }
+
+    // Sinal de 50% (order_nsu terminado em -S): registra como pagamento parcial, não como pago.
+    if (orderNsu.endsWith("-S")) {
+      return await handleDeposit(supabase, {
+        orderNsu, amountReais, paidAmountReais, invoiceSlug, transactionNsu, captureMethod, receiptUrl, payload,
+      });
     }
 
     // 2) Localizar orçamento por order_nsu (com fallback a UUID se ainda houver legacy)

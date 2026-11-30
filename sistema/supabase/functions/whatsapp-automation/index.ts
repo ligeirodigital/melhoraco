@@ -245,3 +245,38 @@ async function sendPayReminder(settings: AutomationSettings): Promise<Record<str
   }
   return { skipped: "nada pendente" };
 }
+
+/** Avisos de andamento do pedido (pago, em produção, entregue), da fila preenchida pelo banco. */
+async function sendStatusUpdates(settings: AutomationSettings): Promise<Record<string, unknown>> {
+  if (!settings.status_notify_enabled) return { skipped: "desligado" };
+  if (!withinSendingHours()) return { skipped: "fora do horário" };
+  // Mudanças antigas (mais de 3 dias) ou de pedidos antigos não viram mensagem.
+  await sql`
+    update melhoraco.whatsapp_status_queue s set status = 'pulada', error = 'antigo'
+    from melhoraco.quotes q
+    where s.quote_id = q.id and s.status = 'fila'
+      and (s.created_at < now() - interval '3 days' or q.created_at < now() - interval '60 days')`;
+  const items = await sql`
+    select s.id, s.event, s.quote_id, c.name, c.phone
+    from melhoraco.whatsapp_status_queue s
+    join melhoraco.quotes q on q.id = s.quote_id
+    left join melhoraco.clients c on c.id = q.client_id
+    where s.status = 'fila'
+    order by s.created_at limit 3`;
+  let sentCount = 0;
+  for (const it of items) {
+    const phone = waPhone(it.phone);
+    const template = it.event === "paid" ? settings.status_paid_text
+      : it.event === "production" ? settings.status_production_text : settings.status_delivered_text;
+    if (!phone || !template?.trim()) {
+      await sql`update melhoraco.whatsapp_status_queue set status = 'pulada', error = ${phone ? "sem texto" : "sem WhatsApp"} where id = ${it.id}`;
+      continue;
+    }
+    const sent = await sendEvolutionText(sql, phone, fillTemplate(template, firstName(it.name)), { automation: `status_${it.event}`, quote_id: it.quote_id });
+    await sql`update melhoraco.whatsapp_status_queue set status = ${sent.ok ? "enviada" : "falhou"}, sent_at = now(),
+      error = ${sent.ok ? null : sent.error} where id = ${it.id}`;
+    if (sent.ok) sentCount++;
+    await sleep(5000);
+  }
+  return { sent: sentCount };
+}

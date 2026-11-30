@@ -9,6 +9,8 @@ import {
 
 interface CreateLinkBody {
   quoteId: string;
+  /** "sinal" = link de 50% do total (o resto é pago na entrega). */
+  kind?: "total" | "sinal";
   handle?: string;
   redirectUrl?: string;
   sandbox?: boolean;
@@ -39,6 +41,7 @@ serve(async (req) => {
   try {
     const body = (await req.json()) as CreateLinkBody;
     const { quoteId, handle, redirectUrl, sandbox } = body;
+    const isDeposit = body.kind === "sinal";
 
     if (!quoteId) {
       return jsonResponse({ error: "quoteId é obrigatório" }, 400);
@@ -80,7 +83,8 @@ serve(async (req) => {
       Number(quote.delivery_fee || quote.delivery_value || 0) +
       Number(quote.installation_fee || quote.installation_value || 0);
     const discount = Number(quote.discount_amount || 0);
-    const amount = Math.max(0, itemsTotal + extras - discount);
+    const fullAmount = Math.max(0, itemsTotal + extras - discount);
+    const amount = isDeposit ? Math.round(fullAmount * 50) / 100 : fullAmount;
 
     if (amount <= 0) return jsonResponse({ error: "Valor total inválido" }, 400);
 
@@ -91,9 +95,12 @@ serve(async (req) => {
       await supabase.from("quotes").update({ order_nsu: orderNsu }).eq("id", quote.id);
     }
 
+    // Sinal usa um identificador próprio (…-S) para o aviso de pagamento não confundir com o total.
+    const linkNsu = isDeposit ? `${orderNsu}-S` : orderNsu;
+
     const client = (quote as any).clients || {};
     const clientName = client.name || "Cliente";
-    const description = (
+    const description = (isDeposit ? "Sinal 50% - " : "") + (
       quote.quote_items?.[0]?.products?.name
         ? `${quote.quote_items[0].products.name}${(quote.quote_items?.length || 0) > 1 ? " e outros" : ""}`
         : `Orçamento ${orderNsu}`
@@ -154,7 +161,7 @@ serve(async (req) => {
     // https://api.checkout.infinitepay.io/links
     const payload: Record<string, unknown> = {
       handle: cleanHandle,
-      order_nsu: orderNsu,
+      order_nsu: linkNsu,
       redirect_url: successUrl,
       webhook_url: webhookUrl,
       items: [{ quantity: 1, price: priceInCents, description: description }],
@@ -202,29 +209,33 @@ serve(async (req) => {
       user_id: quote.user_id,
       quote_id: quoteId,
       provider: "infinitypay",
-      external_id: orderNsu,
-      order_nsu: orderNsu,
+      external_id: linkNsu,
+      order_nsu: linkNsu,
       invoice_slug: invoiceSlug,
       amount,
       status: "pending",
       payment_link: checkoutUrl,
       checkout_url: checkoutUrl,
-      metadata: { handle: cleanHandle, mode: "api_links", response: apiBody },
+      metadata: { handle: cleanHandle, mode: "api_links", response: apiBody, kind: isDeposit ? "sinal" : "total" },
     });
 
-    await supabase
-      .from("quotes")
-      .update({
-        payment_status: "pending",
-        payment_method: "infinitypay",
-        payment_invoice_slug: invoiceSlug,
-        payment_amount: amount,
-      } as any)
-      .eq("id", quoteId);
+    // O link de sinal não mexe no valor esperado do pagamento total.
+    if (!isDeposit) {
+      await supabase
+        .from("quotes")
+        .update({
+          payment_status: "pending",
+          payment_method: "infinitypay",
+          payment_invoice_slug: invoiceSlug,
+          payment_amount: amount,
+        } as any)
+        .eq("id", quoteId);
+    }
 
     await logPaymentEvent(supabase, quoteId, "checkout_created", "create_link", {
       amount,
-      orderNsu,
+      kind: isDeposit ? "sinal" : "total",
+      orderNsu: linkNsu,
       invoiceSlug,
       url: checkoutUrl,
     });
