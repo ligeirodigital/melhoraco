@@ -4,11 +4,12 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { formatDistanceToNowStrict, format, isToday } from "date-fns";
 import { ptBR } from "date-fns/locale";
-import { ArrowLeft, Bot, Check, CheckCheck, ExternalLink, KeyRound, Loader2, MessageCircle, Pause, Play, Plus, Send, User as UserIcon } from "lucide-react";
+import { ArrowLeft, Bot, Check, CheckCheck, ExternalLink, KeyRound, Loader2, MessageCircle, Pause, Play, Send, User as UserIcon } from "lucide-react";
 import { toast } from "sonner";
 import { MainLayout } from "@/components/MainLayout";
 import { ActionList } from "@/components/whatsapp/ActionList";
 import { AutomationSettings } from "@/components/whatsapp/AutomationSettings";
+import { QuotePanel } from "@/components/whatsapp/QuotePanel";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -202,24 +203,30 @@ function Thread({
     bottomRef.current?.scrollIntoView({ block: "end" });
   }, [conversation.phone, conversation.messages.length]);
 
+  /** Envia um texto na conversa (campo de resposta e botões do orçamento). */
+  const sendText = async (body: string) => {
+    if (!session) throw new Error("Faça login novamente");
+    const res = await fetch(functionUrl("whatsapp-send"), {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        apikey: SUPABASE_PUBLISHABLE_KEY,
+        Authorization: `Bearer ${session.access_token}`,
+      },
+      body: JSON.stringify({ to: conversation.phone, text: body }),
+    });
+    const out = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(out?.error || `Erro ${res.status}`);
+    await queryClient.invalidateQueries({ queryKey: MESSAGES_KEY });
+  };
+
   const send = async () => {
     const body = text.trim();
     if (!body || !session) return;
     setSending(true);
     try {
-      const res = await fetch(functionUrl("whatsapp-send"), {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          apikey: SUPABASE_PUBLISHABLE_KEY,
-          Authorization: `Bearer ${session.access_token}`,
-        },
-        body: JSON.stringify({ to: conversation.phone, text: body }),
-      });
-      const out = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(out?.error || `Erro ${res.status}`);
+      await sendText(body);
       setText("");
-      await queryClient.invalidateQueries({ queryKey: MESSAGES_KEY });
     } catch (err) {
       toast.error(toErrorMessage(err, "Não foi possível enviar"));
     } finally {
@@ -250,10 +257,14 @@ function Thread({
             <Link to="/clients"><UserIcon className="w-4 h-4 mr-1" /> Cliente</Link>
           </Button>
         ) : null}
-        <Button asChild size="sm">
-          <Link to="/new"><Plus className="w-4 h-4 mr-1" /> Orçamento</Link>
-        </Button>
       </header>
+      <QuotePanel
+        clientId={client?.id ?? null}
+        clientName={title}
+        phone={conversation.phone}
+        canSend={canSend && open}
+        onSend={sendText}
+      />
 
       <div className="flex-1 overflow-y-auto px-4 py-4 space-y-2 bg-[#efeae2]/60">
         {conversation.messages.map((m: WaMessage) => (
@@ -345,6 +356,7 @@ export default function WhatsAppPage() {
   const clients = useQuery({
     queryKey: ["whatsapp-clients", user?.id],
     enabled: !!user,
+    refetchInterval: 60_000, // leads novos viram cliente automaticamente
     queryFn: async () => {
       const { data, error } = await supabase.from("clients").select("id, name, phone");
       if (error) throw error;
