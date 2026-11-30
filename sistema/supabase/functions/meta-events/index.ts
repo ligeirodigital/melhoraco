@@ -3,6 +3,7 @@
 //   Com ctwa_clid (lead de anúncio de clique para WhatsApp): action_source business_messaging,
 //   eventos LeadSubmitted / QualifiedLead / Purchase, ligados ao clique do anúncio.
 //   Sem ctwa_clid (cliente que não veio de anúncio): só a Compra, como action_source chat, pelo telefone.
+//   Lead do site (quiz): action_source website com o mesmo event_id do Pixel (desduplicação).
 // Se o Meta recusar o formato de mensagens comerciais, reenvia como chat (Lead / QualifiedLead / Purchase).
 import postgres from "npm:postgres@3.4.4";
 import { appSecret } from "../_shared/evolutionSend.ts";
@@ -19,7 +20,28 @@ async function sha256(value: string): Promise<string> {
 type Row = {
   id: string; event_name: string; event_id: string; event_time: string; contact_phone: string | null;
   ctwa_clid: string | null; value: string | null; attempts: number;
+  user_data: Record<string, string> | null; event_source_url: string | null;
 };
+
+const HASHED = ["fn", "ln", "ct", "zp", "external_id"] as const;
+const RAW = ["fbc", "fbp", "client_user_agent"] as const;
+
+async function buildWebsiteEvent(ev: Row) {
+  const u = ev.user_data ?? {};
+  const user: Record<string, unknown> = { country: [await sha256("br")] };
+  if (ev.contact_phone) user.ph = [await sha256(ev.contact_phone.replace(/\D/g, ""))];
+  for (const k of HASHED) if (u[k]) user[k] = [await sha256(u[k])];
+  for (const k of RAW) if (u[k]) user[k] = u[k];
+  return {
+    event_name: "Lead",
+    event_id: ev.event_id,
+    event_time: Math.floor(new Date(ev.event_time).getTime() / 1000),
+    action_source: "website",
+    ...(ev.event_source_url ? { event_source_url: ev.event_source_url } : {}),
+    user_data: user,
+    ...(ev.value ? { custom_data: { currency: "BRL", value: Number(ev.value) } } : {}),
+  };
+}
 
 async function buildEvent(ev: Row, mode: "business_messaging" | "chat", pageId: string) {
   const ph = ev.contact_phone ? [await sha256(ev.contact_phone.replace(/\D/g, ""))] : undefined;
@@ -58,6 +80,18 @@ async function post(datasetId: string, token: string, event: unknown, testCode: 
   return { ok: res.ok && !out?.error, out };
 }
 
+// deno-lint-ignore no-explicit-any
+async function finish(ev: Row, mode: string, r: { ok: boolean; out: any }) { // eslint-disable-line @typescript-eslint/no-explicit-any
+  if (r.ok) {
+    await sql`update melhoraco.meta_events set status = 'enviado', sent_at = now(), action_source = ${mode},
+      response = ${sql.json(r.out)}, error = null, attempts = attempts + 1 where id = ${ev.id}`;
+  } else {
+    const msg = r.out?.error?.error_user_msg || r.out?.error?.message || "erro desconhecido";
+    await sql`update melhoraco.meta_events set attempts = attempts + 1, error = ${msg}, response = ${sql.json(r.out)},
+      status = case when attempts + 1 >= 5 then 'erro' else 'fila' end where id = ${ev.id}`;
+  }
+}
+
 Deno.serve(async (req) => {
   const expected = await appSecret(sql, "automation_cron_secret");
   if (!expected || req.headers.get("x-cron-secret") !== expected) return json({ error: "forbidden" }, 403);
@@ -67,7 +101,7 @@ Deno.serve(async (req) => {
   if (!token || !datasetId || !pageId) return json({ ok: true, skipped: "sem token/dataset/página do Meta" });
 
   const rows = await sql`
-    select id, event_name, event_id, event_time, contact_phone, ctwa_clid, value, attempts
+    select id, event_name, event_id, event_time, contact_phone, ctwa_clid, value, attempts, user_data, event_source_url
     from melhoraco.meta_events where status = 'fila' and attempts < 5
     order by created_at limit 30` as unknown as Row[];
 
@@ -76,6 +110,12 @@ Deno.serve(async (req) => {
     const ageDays = (Date.now() - new Date(ev.event_time).getTime()) / 86_400_000;
     if (ageDays > 6.5) {
       await sql`update melhoraco.meta_events set status = 'ignorado', error = 'evento com mais de 7 dias' where id = ${ev.id}`;
+      continue;
+    }
+    if (ev.event_name === "Lead") {
+      const r = await post(datasetId, token, await buildWebsiteEvent(ev), testCode);
+      await finish(ev, "website", r);
+      results.push({ event: ev.event_name, mode: "website", ok: r.ok });
       continue;
     }
     if (!ev.ctwa_clid && ev.event_name !== "Purchase") {
@@ -91,14 +131,7 @@ Deno.serve(async (req) => {
       r = await post(datasetId, token, await buildEvent(ev, mode, pageId), testCode);
       if (r.ok) r.out = { ...r.out, business_messaging_error: bmError };
     }
-    if (r.ok) {
-      await sql`update melhoraco.meta_events set status = 'enviado', sent_at = now(), action_source = ${mode},
-        response = ${sql.json(r.out)}, error = null, attempts = attempts + 1 where id = ${ev.id}`;
-    } else {
-      const msg = r.out?.error?.error_user_msg || r.out?.error?.message || "erro desconhecido";
-      await sql`update melhoraco.meta_events set attempts = attempts + 1, error = ${msg}, response = ${sql.json(r.out)},
-        status = case when attempts + 1 >= 5 then 'erro' else 'fila' end where id = ${ev.id}`;
-    }
+    await finish(ev, mode, r);
     results.push({ event: ev.event_name, mode, ok: r.ok });
   }
   return json({ ok: true, results });

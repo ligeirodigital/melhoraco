@@ -1159,6 +1159,8 @@ export type Database = {
       quiz_leads: {
         Row: {
           cep: string | null
+          client_user_agent: string | null
+          fbp: string | null
           city: string | null
           complement: string | null
           created_at: string
@@ -1187,6 +1189,8 @@ export type Database = {
         }
         Insert: {
           cep?: string | null
+          client_user_agent?: string | null
+          fbp?: string | null
           city?: string | null
           complement?: string | null
           created_at?: string
@@ -1215,6 +1219,8 @@ export type Database = {
         }
         Update: {
           cep?: string | null
+          client_user_agent?: string | null
+          fbp?: string | null
           city?: string | null
           complement?: string | null
           created_at?: string
