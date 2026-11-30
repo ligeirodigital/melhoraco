@@ -1,7 +1,7 @@
 // Atendimento pelo WhatsApp: conversas, lista do dia e automação do roteiro.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { formatDistanceToNowStrict, format, isToday } from "date-fns";
 import { ptBR } from "date-fns/locale";
 import { ArrowLeft, Bot, Check, CheckCheck, ExternalLink, KeyRound, Loader2, MessageCircle, Pause, Play, Send, User as UserIcon } from "lucide-react";
@@ -333,7 +333,9 @@ function Thread({
 export default function WhatsAppPage() {
   const { user, isAdmin } = useAuth();
   const isMobile = useIsMobile();
-  const [selected, setSelected] = useState<string | null>(null);
+  const [searchParams] = useSearchParams();
+  // Vindo do CRM (?phone=55...): abre direto a conversa do cliente.
+  const [selected, setSelected] = useState<string | null>(() => searchParams.get("phone"));
   const [tab, setTab] = useState<"conversas" | "hoje" | "resultados" | "automacao">("conversas");
 
   const messages = useQuery({

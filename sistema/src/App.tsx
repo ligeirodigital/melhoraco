@@ -14,6 +14,7 @@ const SettingsPage = lazy(() => import("./pages/SettingsPage"));
 const DashboardPage = lazy(() => import("./pages/DashboardPage"));
 const ClientsPage = lazy(() => import("./pages/ClientsPage"));
 const QuoteViewPage = lazy(() => import("./pages/QuoteViewPage"));
+const CrmPage = lazy(() => import("./pages/CrmPage"));
 const PublicPage = lazy(() => import("./pages/PublicPage"));
 
 const InventoryPage = lazy(() => import("./pages/InventoryPage"));
@@ -127,6 +128,7 @@ const App = () => (
               <Route path="/financeiro/calendario" element={<Navigate to="/dashboard?tab=calendario" replace />} />
               <Route path="/agenda" element={<ProtectedRoute><AgendaPage /></ProtectedRoute>} />
               <Route path="/whatsapp" element={<ProtectedRoute><ErrorBoundary scope="whatsapp"><WhatsAppPage /></ErrorBoundary></ProtectedRoute>} />
+              <Route path="/crm" element={<ProtectedRoute><ErrorBoundary scope="crm"><CrmPage /></ErrorBoundary></ProtectedRoute>} />
               <Route path="/settings" element={<ProtectedRoute><SettingsPage /></ProtectedRoute>} />
               <Route path="/diag/payments" element={<ProtectedRoute><PaymentDiagnostics /></ProtectedRoute>} />
               <Route path="/admin/loja" element={<ProtectedRoute><StoreAdminPage /></ProtectedRoute>} />
