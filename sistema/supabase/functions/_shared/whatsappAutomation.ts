@@ -30,6 +30,13 @@ export interface AutomationSettings {
   audio_reply_text: string;
   closing_enabled: boolean;
   multi_house_enabled: boolean;
+  closing_upsell_text: string;
+  postsale_enabled: boolean;
+  postsale_text: string;
+  review_url: string | null;
+  pay_reminder_enabled: boolean;
+  pay_reminder_text: string;
+  monthly_goal: number;
 }
 
 /** Marca da mensagem de orçamento copiada da página /interno. */
@@ -241,12 +248,33 @@ export function fillQuoteTemplate(template: string, numero: string, digitos: num
   return template.replace(/\{(numero|digitos|de|total|economia|parcela)\}/g, (_m, k: string) => vars[k]);
 }
 
-/** Recuperação/cobrança: troca {nome}, {total} e {total_frase} (": *R$177*" ou nada quando não há valor). */
-export function renderOutreach(template: string, name: string, total: number | null): string | null {
+/**
+ * Recuperação/cobrança: troca {nome}, {total}, {total_frase} (": *R$177*" ou nada), {link} (link de
+ * pagamento; sem link a mensagem não sai) e {link_frase} (linha com o link, ou nada).
+ */
+export function renderOutreach(template: string, name: string, total: number | null, link: string | null = null): string | null {
   if (/\{total\}/.test(template) && !total) return null; // cobrança sem valor: não manda
+  if (/\{link\}/.test(template) && !link) return null; // cobrança sem link: não manda
   return fillTemplate(template, firstName(name))
     .replace(/\{total_frase\}/g, () => (total ? `: *${brlShort(total)}*` : ""))
-    .replace(/\{total\}/g, () => (total ? brlShort(total) : ""));
+    .replace(/\{total\}/g, () => (total ? brlShort(total) : ""))
+    .replace(/\{link_frase\}/g, () => (link ? `\nSe preferir, já garante por aqui (Pix ou cartão): ${link}` : ""))
+    .replace(/\{link\}/g, () => link ?? "");
+}
+
+/** Pós-venda: {nome}, {cupom} (código de indicação) e {avaliacao_frase} (pedido de avaliação no Google, se houver link). */
+export function renderPostsale(template: string, name: string, coupon: string | null, reviewUrl: string | null): string | null {
+  if (/\{cupom\}/.test(template) && !coupon) return null;
+  const review = (reviewUrl ?? "").trim();
+  return fillTemplate(template, firstName(name))
+    .replace(/\{avaliacao_frase\}/g, () => (review ? `\n\nE se puder deixar uma avaliação no Google, ajuda demais a gente ⭐ ${review}` : ""))
+    .replace(/\{cupom\}/g, () => coupon ?? "");
+}
+
+/** Fechamento com a oferta de instalação no fim (texto vazio = sem oferta). */
+export function withUpsell(closing: string, upsell: string | null | undefined): string {
+  const extra = (upsell ?? "").trim();
+  return extra ? `${closing}\n\n${extra}` : closing;
 }
 
 /** Fortaleza: segunda a sábado, 9h às 19h (janela mais curta para recuperação). */

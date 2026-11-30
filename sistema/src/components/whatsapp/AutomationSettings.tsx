@@ -102,7 +102,7 @@ export function AutomationSettings() {
     const { data: auth } = await supabase.auth.getUser();
     const { error } = await supabase
       .from("whatsapp_automation")
-      .update({ ...patch, opening_media_url: patch.opening_media_url?.trim() || null, a2_media_url: patch.a2_media_url?.trim() || null, updated_at: new Date().toISOString(), updated_by: auth.user?.id ?? null })
+      .update({ ...patch, opening_media_url: patch.opening_media_url?.trim() || null, a2_media_url: patch.a2_media_url?.trim() || null, review_url: patch.review_url?.trim() || null, updated_at: new Date().toISOString(), updated_by: auth.user?.id ?? null })
       .eq("id", 1);
     setSaving(false);
     if (error) return reportError(error, { scope: "whatsapp/automation-save" });
@@ -154,6 +154,8 @@ export function AutomationSettings() {
         <Toggle label="Mais de uma casa" hint="Outro número da casa depois do orçamento soma no mesmo orçamento (mesmo número: nada)." checked={form.multi_house_enabled} onChange={(v) => set("multi_house_enabled", v)} disabled={ro} />
         <Toggle label="Resposta a áudio" hint="Áudio antes do orçamento: pede o número da casa por escrito (uma vez)." checked={form.audio_reply_enabled} onChange={(v) => set("audio_reply_enabled", v)} disabled={ro} />
         <Toggle label="Recuperação de vendas" hint={`Fila de orçamentos antigos: até ${form.outreach_daily_limit} por dia, seg–sáb 9h–19h.`} checked={form.outreach_enabled} onChange={(v) => set("outreach_enabled", v)} disabled={ro} />
+        <Toggle label="Pós-venda" hint="24h depois de entrar em Pós venda no CRM: pede foto, avaliação e passa o cupom de indicação (10%)." checked={form.postsale_enabled} onChange={(v) => set("postsale_enabled", v)} disabled={ro} />
+        <Toggle label="Lembrete do link" hint="Abriu o link de pagamento e não pagou em 2h: manda um lembrete (uma vez)." checked={form.pay_reminder_enabled} onChange={(v) => set("pay_reminder_enabled", v)} disabled={ro} />
         <Toggle label="Follow-up automático" hint="Manda as mensagens 2 e 4 do roteiro quando o cliente some." checked={form.followup_enabled} onChange={(v) => set("followup_enabled", v)} disabled={ro} />
       </div>
 
@@ -230,8 +232,20 @@ export function AutomationSettings() {
       <section className="space-y-4">
         <h3 className="font-black">Recuperação de vendas</h3>
         <Wait label="Limite" unit="mensagens por dia" value={form.outreach_daily_limit} onChange={(v) => set("outreach_daily_limit", v)} disabled={ro} />
-        <Message label="Orçamento pendente" hint="{total_frase} vira ': *R$177*' quando há valor." value={form.recovery_text} onChange={(v) => set("recovery_text", v)} disabled={ro} />
-        <Message label="Cobrança (aprovado sem pagamento)" value={form.charge_text} onChange={(v) => set("charge_text", v)} disabled={ro} />
+        <Message label="Orçamento pendente" hint="{total_frase} vira ': *R$177*' quando há valor; {link_frase} vira uma linha com o link de pagamento." value={form.recovery_text} onChange={(v) => set("recovery_text", v)} disabled={ro} />
+        <Message label="Cobrança (aprovado sem pagamento)" hint="{link} é o link curto de pagamento (Pix ou cartão); sem link, a cobrança não sai." value={form.charge_text} onChange={(v) => set("charge_text", v)} disabled={ro} />
+        <Message label="Lembrete de link aberto e não pago" hint="{link} é o mesmo link que o cliente abriu." value={form.pay_reminder_text} onChange={(v) => set("pay_reminder_text", v)} disabled={ro} />
+      </section>
+
+      <section className="space-y-4">
+        <h3 className="font-black">Fechamento e pós-venda</h3>
+        <Message label="Oferta de instalação (vai no fim do fechamento)" hint="Deixe vazio para não oferecer." value={form.closing_upsell_text} onChange={(v) => set("closing_upsell_text", v)} disabled={ro} />
+        <Message label="Pós-venda" hint="{cupom} é o código de indicação do cliente (10% para quem ele indicar). {avaliacao_frase} pede a avaliação no Google quando há link abaixo." value={form.postsale_text} onChange={(v) => set("postsale_text", v)} disabled={ro} />
+        <div className="space-y-1.5">
+          <Label className="font-bold">Link de avaliação no Google (opcional)</Label>
+          <Input placeholder="https://g.page/r/…" value={form.review_url ?? ""} onChange={(e) => set("review_url", e.target.value)} disabled={ro} />
+        </div>
+        <Wait label="Meta do mês" unit="reais em vendas" value={Number(form.monthly_goal)} onChange={(v) => set("monthly_goal", v)} disabled={ro} />
       </section>
 
       <section className="space-y-2">

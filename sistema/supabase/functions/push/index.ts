@@ -3,7 +3,8 @@
 // Tipos: sale (venda paga -> investidores), withdrawal_request (pedido de saque -> administradores),
 // withdrawal_decided (pedido pago/recusado -> investidor que pediu),
 // unpaid_quote (orçamento do site sem pagamento há 2h -> administradores e equipe, com o
-// WhatsApp do cliente já com a mensagem e o link do orçamento).
+// WhatsApp do cliente já com a mensagem e o link do orçamento),
+// daily_summary (fim do dia, pelo pg_cron: meta do mês e números de hoje -> administradores).
 import webpush from "npm:web-push@3.6.7";
 import { createClient } from "npm:@supabase/supabase-js@2.57.4";
 
@@ -96,6 +97,22 @@ Deno.serve(async (req) => {
       body: "Fez o orçamento pelo site há 2h e ainda não pagou. Toque para chamar no WhatsApp com a mensagem pronta.",
       url: phone ? `https://wa.me/${phone}?text=${encodeURIComponent(text)}` : `/sistema/quotes/${q.id}`,
       tag: `unpaid-${q.id}`,
+    };
+  } else if (kind === "daily_summary") {
+    const { data: g, error } = await db.rpc("sales_goal_summary");
+    if (error || !g) return json({ ok: false, reason: error?.message ?? "no_summary" });
+    const goal = Number(g.goal) || 0;
+    const revenue = Number(g.month_revenue) || 0;
+    const missing = Math.max(0, goal - revenue);
+    const days = Math.max(1, Number(g.days_left) || 1);
+    const { data: admins } = await db.from("user_roles").select("user_id").eq("role", "admin");
+    userIds = (admins ?? []).map((a: { user_id: string }) => a.user_id);
+    message = {
+      title: missing ? `Meta: ${brl(revenue)} de ${brl(goal)} · faltam ${brl(missing)}` : `Meta do mês batida: ${brl(revenue)} 🎉`,
+      body: `Hoje: ${g.today_leads} leads, ${g.today_quotes} orçamentos, ${g.today_sales} vendas (${brl(Number(g.today_revenue) || 0)}).` +
+        (missing ? ` Ritmo: ${brl(missing / days)}/dia.` : ""),
+      url: "/sistema/crm",
+      tag: `daily-${new Date().toISOString().slice(0, 10)}`,
     };
   } else {
     return json({ ok: false, reason: "invalid_kind" }, 400);

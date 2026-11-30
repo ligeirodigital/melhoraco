@@ -5,10 +5,12 @@
 //   Sequência B (recebeu o orçamento e sumiu): 1 h · dia seguinte (com o total) · 2 dias depois (última)
 // Só para leads do WhatsApp; segunda a sábado, 8h–20h de Fortaleza; no máximo 6 mensagens por rodada.
 // Também envia a fila de recuperação/cobrança (whatsapp_outreach): 1 por rodada, ≥35 min entre envios,
-// até o limite diário, segunda a sábado 9h–19h.
+// até o limite diário, segunda a sábado 9h–19h. A cobrança/recuperação leva o link curto de pagamento.
+// Na mesma janela: pós-venda (24h depois de entrar em "Pós venda": foto, avaliação e cupom de
+// indicação) e lembrete de quem abriu o link de pagamento há 2h e não pagou. Um de cada por rodada.
 import postgres from "npm:postgres@3.4.4";
 import {
-  dueStep, fillTemplate, fillVars, firstName, isQuoteMessage, quoteValues, renderOutreach, withinOutreachHours,
+  dueStep, fillTemplate, fillVars, firstName, isQuoteMessage, quoteValues, renderOutreach, renderPostsale, withinOutreachHours,
   withinSendingHours, withoutPhotoLine,
   type AutomationSettings, type Sequence,
 } from "../_shared/whatsappAutomation.ts";
@@ -33,6 +35,9 @@ Deno.serve(async (req) => {
   if (!settings) return json({ ok: true, skipped: "sem configuração" });
   if ((await appSecret(sql, "whatsapp_provider")) !== "evolution") return json({ ok: true, skipped: "provider" });
   const outreach = await sendOutreach(settings).catch((e) => ({ error: String(e) }));
+  const postsale = await sendPostsale(settings).catch((e) => ({ error: String(e) }));
+  const payReminder = await sendPayReminder(settings).catch((e) => ({ error: String(e) }));
+  Object.assign(outreach, { postsale, payReminder });
   if (!settings.followup_enabled) return json({ ok: true, skipped: "follow-up desligado", outreach });
   if (!withinSendingHours()) return json({ ok: true, skipped: "fora do horário", outreach });
 
@@ -128,9 +133,11 @@ async function sendOutreach(settings: AutomationSettings): Promise<Record<string
       continue;
     }
     const template = item.kind === "cobranca" ? settings.charge_text : settings.recovery_text;
-    const text = renderOutreach(template, item.contact_name ?? "", item.total == null ? null : Number(item.total));
+    const link = /\{link/.test(template) ? await createPayLink(item.quote_id) : null;
+    const text = renderOutreach(template, item.contact_name ?? "", item.total == null ? null : Number(item.total), link);
     if (!text) {
-      await sql`update melhoraco.whatsapp_outreach set status = 'pulada', error = 'sem valor para cobrar' where id = ${item.id}`;
+      const why = /\{link\}/.test(template) && !link ? "sem link de pagamento" : "sem valor para cobrar";
+      await sql`update melhoraco.whatsapp_outreach set status = 'pulada', error = ${why} where id = ${item.id}`;
       continue;
     }
     const sent = await sendEvolutionText(sql, item.contact_phone, text, { automation: "outreach", kind: item.kind, quote_id: item.quote_id });
@@ -143,4 +150,98 @@ async function sendOutreach(settings: AutomationSettings): Promise<Record<string
     return { failed: item.kind, error: sent.error };
   }
   return { skipped: "nada enviável" };
+}
+
+/** Link curto de pagamento (Pix ou cartão) do orçamento; null se não der para gerar. */
+async function createPayLink(quoteId: string): Promise<string | null> {
+  try {
+    const res = await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/melhoraco-infinitypay-create-link`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")}` },
+      body: JSON.stringify({ quoteId, redirectUrl: `https://melhoraco.vercel.app/sistema/pedido/${quoteId}/sucesso` }),
+    });
+    const out = await res.json().catch(() => ({}));
+    if (!res.ok || !out?.url) {
+      console.error("pay-link", res.status, out?.error);
+      return null;
+    }
+    return out.short_url || out.url;
+  } catch (e) {
+    console.error("pay-link", e);
+    return null;
+  }
+}
+
+/** 5585999998888 a partir do telefone do cadastro; null se não parecer celular brasileiro. */
+function waPhone(phone: string | null): string | null {
+  const d = (phone ?? "").replace(/\D/g, "");
+  if (d.length === 10 || d.length === 11) return `55${d}`;
+  if ((d.length === 12 || d.length === 13) && d.startsWith("55")) return d;
+  return null;
+}
+
+/** Conversa recente com o contato (qualquer lado): não interrompe. */
+async function talkingSince(phone: string, interval: string): Promise<boolean> {
+  const [r] = await sql`
+    select exists (select 1 from melhoraco.whatsapp_messages where right(contact_phone, 8) = ${phone.slice(-8)}
+      and sent_at > now() - ${interval}::interval) as busy`;
+  return !!r?.busy;
+}
+
+/** Pós-venda: 24h depois de entrar em "Pós venda", pede foto, avaliação e passa o cupom de indicação. */
+async function sendPostsale(settings: AutomationSettings): Promise<Record<string, unknown>> {
+  if (!settings.postsale_enabled) return { skipped: "desligado" };
+  if (!withinOutreachHours()) return { skipped: "fora do horário" };
+  const candidates = await sql`
+    select q.id, c.name, c.phone from melhoraco.quotes q join melhoraco.clients c on c.id = q.client_id
+    where q.pos_venda_at < now() - interval '24 hours' and q.pos_venda_at > now() - interval '20 days'
+      and q.postsale_sent_at is null
+    order by q.pos_venda_at limit 5`;
+  for (const q of candidates) {
+    const phone = waPhone(q.phone);
+    if (!phone) {
+      await sql`update melhoraco.quotes set postsale_sent_at = now() where id = ${q.id}`; // sem WhatsApp: não tenta de novo
+      continue;
+    }
+    if (await talkingSince(phone, "6 hours")) continue;
+    const [{ code }] = await sql`select melhoraco.ensure_referral_code(${q.id}) as code`;
+    const text = renderPostsale(settings.postsale_text, q.name ?? "", code, settings.review_url);
+    if (!text) continue;
+    const sent = await sendEvolutionText(sql, phone, text, { automation: "postsale", quote_id: q.id });
+    if (sent.ok) {
+      await sql`update melhoraco.quotes set postsale_sent_at = now() where id = ${q.id}`;
+      return { sent: q.id };
+    }
+    return { failed: q.id, error: sent.error };
+  }
+  return { skipped: "nada pendente" };
+}
+
+/** Abriu o link de pagamento há 2h (até 2 dias) e não pagou: um lembrete só. */
+async function sendPayReminder(settings: AutomationSettings): Promise<Record<string, unknown>> {
+  if (!settings.pay_reminder_enabled) return { skipped: "desligado" };
+  if (!withinOutreachHours()) return { skipped: "fora do horário" };
+  const candidates = await sql`
+    select q.id, q.pay_code, c.name, c.phone from melhoraco.quotes q join melhoraco.clients c on c.id = q.client_id
+    where q.pay_link_opened_at < now() - interval '2 hours' and q.pay_link_opened_at > now() - interval '2 days'
+      and q.pay_reminder_sent_at is null and q.payment_status is distinct from 'paid'
+      and coalesce(q.status, '') not in ('recusado', 'cancelado')
+    order by q.pay_link_opened_at limit 5`;
+  for (const q of candidates) {
+    const phone = waPhone(q.phone);
+    if (!phone || !q.pay_code) {
+      await sql`update melhoraco.quotes set pay_reminder_sent_at = now() where id = ${q.id}`;
+      continue;
+    }
+    if (await talkingSince(phone, "1 hour")) continue;
+    const link = `https://melhoraco.vercel.app/sistema/pagar/${q.pay_code}`;
+    const text = fillTemplate(settings.pay_reminder_text, firstName(q.name)).replace(/\{link\}/g, () => link);
+    const sent = await sendEvolutionText(sql, phone, text, { automation: "pay_reminder", quote_id: q.id });
+    if (sent.ok) {
+      await sql`update melhoraco.quotes set pay_reminder_sent_at = now() where id = ${q.id}`;
+      return { sent: q.id };
+    }
+    return { failed: q.id, error: sent.error };
+  }
+  return { skipped: "nada pendente" };
 }

@@ -5,7 +5,7 @@ import postgres from "npm:postgres@3.4.4";
 import {
   adInfo, brlToNumber, cardClosingMessage, detectPayChoice, digitItems, fillFaqAnswer, fillTemplate, firstName,
   isStopRequest, matchesKeywords, matchFaq, parseHouseNumber, pixClosingMessage, pixLinkClosingMessage, QUOTE_MARKER, quoteValues,
-  renderHousesQuote, type AutomationSettings,
+  renderHousesQuote, withUpsell, type AutomationSettings,
 } from "../_shared/whatsappAutomation.ts";
 import { sendEvolutionMedia, sendEvolutionText } from "../_shared/evolutionSend.ts";
 import { transcribeWhatsAppAudio } from "../_shared/audioTranscription.ts";
@@ -160,7 +160,7 @@ async function handleLeadMessage(lead: any, phone: string, type: string, text: s
 
   const pay = detectPayChoice(text);
   if (pay) {
-    if (settings.closing_enabled && quoteMsg && !lead.closing_sent_at) await autoClosing(lead, phone, pay, quoteMsg.body);
+    if (settings.closing_enabled && quoteMsg && !lead.closing_sent_at) await autoClosing(lead, phone, pay, quoteMsg.body, settings);
     return;
   }
 
@@ -261,7 +261,7 @@ async function paymentLinkFor(lead: any, total: number): Promise<string | null> 
  * Pix usa o total da mensagem de orçamento; cartão gera o link da InfinityPay só quando o
  * orçamento do sistema tem o mesmo total (senão fica com o atendente).
  */
-async function autoClosing(lead: any, phone: string, method: "pix" | "cartao", quoteBody: string) {
+async function autoClosing(lead: any, phone: string, method: "pix" | "cartao", quoteBody: string, settings: AutomationSettings) {
   const total = brlToNumber(quoteValues(quoteBody).total);
   if (!total) return;
   const link = await paymentLinkFor(lead, total);
@@ -273,6 +273,7 @@ async function autoClosing(lead: any, phone: string, method: "pix" | "cartao", q
     if (!link) return;
     body = cardClosingMessage(total, link);
   }
+  body = withUpsell(body, settings.closing_upsell_text); // oferta de instalação
   await new Promise((r) => setTimeout(r, 3000));
   const sent = await sendEvolutionText(sql, phone, body, { automation: `closing_${method}` });
   if (sent.ok) {

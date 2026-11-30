@@ -10,6 +10,8 @@ import {
   fillQuoteTemplate,
   brlShort,
   renderOutreach,
+  renderPostsale,
+  withUpsell,
   withinOutreachHours,
   matchFaq,
   fillFaqAnswer,
@@ -157,6 +159,14 @@ describe("recuperação de vendas", () => {
     expect(renderOutreach("Total: *{total}*", "Ana", null)).toBeNull();
     expect(renderOutreach("Total: *{total}*", "Ana", 59)).toBe("Total: *R$59*");
   });
+  it("cobrança com link; sem link não manda", () => {
+    expect(renderOutreach("Total: *{total}*\nPague: {link}", "Ana", 59, "https://x/pagar/abc")).toBe("Total: *R$59*\nPague: https://x/pagar/abc");
+    expect(renderOutreach("Total: *{total}*\nPague: {link}", "Ana", 59, null)).toBeNull();
+  });
+  it("recuperação: linha do link só quando há link", () => {
+    expect(renderOutreach("Oi{nome}!{link_frase}\n\nFecho?", "Ana", 59, "L")).toBe("Oi Ana!\nSe preferir, já garante por aqui (Pix ou cartão): L\n\nFecho?");
+    expect(renderOutreach("Oi{nome}!{link_frase}\n\nFecho?", "Ana", 59, null)).toBe("Oi Ana!\n\nFecho?");
+  });
   it("só de segunda a sábado, 9h–19h", () => {
     expect(withinOutreachHours(new Date("2026-12-01T12:30:00Z"))).toBe(true); // ter 9h30
     expect(withinOutreachHours(new Date("2026-12-01T11:30:00Z"))).toBe(false); // ter 8h30
@@ -213,5 +223,23 @@ describe("valores em reais", () => {
     expect(brlToNumber("R$78,67")).toBe(78.67);
     expect(brlToNumber("R$236")).toBe(236);
     expect(brlToNumber(undefined)).toBeNull();
+  });
+});
+
+describe("pós-venda e oferta de instalação", () => {
+  const tpl = "Oi{nome}! Foto? 📸{avaliacao_frase}\n\nCódigo *{cupom}*";
+  it("com avaliação e cupom", () => {
+    const m = renderPostsale(tpl, "joão lima", "JOAO42", "https://g.page/r/x");
+    expect(m).toContain("Oi João!");
+    expect(m).toContain("avaliação no Google");
+    expect(m).toContain("*JOAO42*");
+  });
+  it("sem link de avaliação, tira a frase; sem cupom, não manda", () => {
+    expect(renderPostsale(tpl, "Ana", "ANA10", null)).toBe("Oi Ana! Foto? 📸\n\nCódigo *ANA10*");
+    expect(renderPostsale(tpl, "Ana", null, null)).toBeNull();
+  });
+  it("instalação no fim do fechamento, ou nada", () => {
+    expect(withUpsell("Fechado!", "🔧 Instalação +R$100")).toBe("Fechado!\n\n🔧 Instalação +R$100");
+    expect(withUpsell("Fechado!", "  ")).toBe("Fechado!");
   });
 });

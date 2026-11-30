@@ -1,5 +1,6 @@
 // Link curto de pagamento enviado no WhatsApp (/pagar/<código>): mostra o resumo do pedido e leva ao
 // checkout da InfinitePay, onde o cliente escolhe Pix ou cartão. A confirmação chega pelo webhook.
+import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useParams } from "react-router-dom";
 import { CheckCircle2, CreditCard, Loader2, MessageCircle, QrCode } from "lucide-react";
@@ -21,6 +22,15 @@ export default function PayLinkPage() {
     },
   });
   const data = link.data;
+
+  // Avisa que o cliente abriu o link (se não pagar em 2h, o robô manda um lembrete).
+  const shouldMark = !!data && !data.paid && !!data.checkout_url;
+  useEffect(() => {
+    if (!shouldMark) return;
+    supabase.rpc("pay_link_opened", { p_code: code }).then(({ error }) => {
+      if (error) console.warn("pay_link_opened", error.message);
+    });
+  }, [shouldMark, code]);
 
   return (
     <main className="min-h-dvh bg-slate-50 flex items-center justify-center p-4">

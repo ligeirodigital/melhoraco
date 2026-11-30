@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { MainLayout } from "@/components/MainLayout";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
+import { SalesGoalCard } from "@/components/SalesGoalCard";
 import { supabase } from "@/integrations/supabase/client";
 import { fetchPipelineStages, updateQuoteStage, updateQuoteStatus } from "@/lib/cloudStore";
 import { columnFor, daysIdle, isOnBoard, STAGES } from "@/lib/crmBoard";
@@ -120,6 +121,8 @@ export default function CrmPage() {
             <Input className="pl-9" placeholder="Buscar cliente ou telefone" value={search} onChange={(e) => setSearch(e.target.value)} />
           </div>
         </div>
+
+        <SalesGoalCard />
 
         {loading ? (
           <div className="flex gap-3 overflow-hidden">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-96 w-72 shrink-0" />)}</div>
