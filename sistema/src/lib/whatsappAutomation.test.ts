@@ -9,6 +9,8 @@ import {
   parseHouseNumber,
   fillQuoteTemplate,
   brlShort,
+  renderOutreach,
+  withinOutreachHours,
   fillTemplate,
   firstName,
   isStopRequest,
@@ -137,5 +139,21 @@ describe("orçamento na hora", () => {
     expect(brlShort(236 / 3)).toBe("R$78,67");
     expect(brlShort(1080)).toBe("R$1.080");
     expect(quoteValues(msg.replace("Casa", "Seu orçamento Melhoraço\nCasa").replace("Você economiza", "Você economiza"))).toEqual({ total: "R$177", economia: "R$93", parcela: "R$59" });
+  });
+});
+
+describe("recuperação de vendas", () => {
+  it("monta a mensagem com nome e valor", () => {
+    expect(renderOutreach("Oi{nome}! Garanta no preço promocional{total_frase}, em 3x.", "maria souza", 177)).toBe("Oi Maria! Garanta no preço promocional: *R$177*, em 3x.");
+    expect(renderOutreach("Oi{nome}! Garanta no preço promocional{total_frase}, em 3x.", "", null)).toBe("Oi! Garanta no preço promocional, em 3x.");
+  });
+  it("não cobra sem valor", () => {
+    expect(renderOutreach("Total: *{total}*", "Ana", null)).toBeNull();
+    expect(renderOutreach("Total: *{total}*", "Ana", 59)).toBe("Total: *R$59*");
+  });
+  it("só de segunda a sábado, 9h–19h", () => {
+    expect(withinOutreachHours(new Date("2026-12-01T12:30:00Z"))).toBe(true); // ter 9h30
+    expect(withinOutreachHours(new Date("2026-12-01T11:30:00Z"))).toBe(false); // ter 8h30
+    expect(withinOutreachHours(new Date("2026-12-01T22:00:00Z"))).toBe(false); // ter 19h
   });
 });

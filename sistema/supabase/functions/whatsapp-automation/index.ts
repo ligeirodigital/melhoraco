@@ -4,9 +4,12 @@
 //   Sequência A (não respondeu à abertura): 30 min · dia seguinte (com foto) · 2 dias depois (última)
 //   Sequência B (recebeu o orçamento e sumiu): 1 h · dia seguinte (com o total) · 2 dias depois (última)
 // Só para leads do WhatsApp; segunda a sábado, 8h–20h de Fortaleza; no máximo 6 mensagens por rodada.
+// Também envia a fila de recuperação/cobrança (whatsapp_outreach): 1 por rodada, ≥35 min entre envios,
+// até o limite diário, segunda a sábado 9h–19h.
 import postgres from "npm:postgres@3.4.4";
 import {
-  dueStep, fillTemplate, fillVars, firstName, isQuoteMessage, quoteValues, withinSendingHours, withoutPhotoLine,
+  dueStep, fillTemplate, fillVars, firstName, isQuoteMessage, quoteValues, renderOutreach, withinOutreachHours,
+  withinSendingHours, withoutPhotoLine,
   type AutomationSettings, type Sequence,
 } from "../_shared/whatsappAutomation.ts";
 import { appSecret, sendEvolutionMedia, sendEvolutionText } from "../_shared/evolutionSend.ts";
@@ -27,9 +30,11 @@ Deno.serve(async (req) => {
   if (!expected || req.headers.get("x-cron-secret") !== expected) return json({ error: "forbidden" }, 403);
 
   const [settings] = await sql`select * from melhoraco.whatsapp_automation where id = 1` as unknown as AutomationSettings[];
-  if (!settings?.followup_enabled) return json({ ok: true, skipped: "desligado" });
+  if (!settings) return json({ ok: true, skipped: "sem configuração" });
   if ((await appSecret(sql, "whatsapp_provider")) !== "evolution") return json({ ok: true, skipped: "provider" });
-  if (!withinSendingHours()) return json({ ok: true, skipped: "fora do horário" });
+  const outreach = await sendOutreach(settings).catch((e) => ({ error: String(e) }));
+  if (!settings.followup_enabled) return json({ ok: true, skipped: "follow-up desligado", outreach });
+  if (!withinSendingHours()) return json({ ok: true, skipped: "fora do horário", outreach });
 
   // Para de acompanhar quem já fechou, recusou ou ficou velho demais.
   await sql`
@@ -90,5 +95,52 @@ Deno.serve(async (req) => {
     }
     results.push({ phone: l.contact_phone, ...due, ok: sent.ok, error: sent.ok ? undefined : sent.error });
   }
-  return json({ ok: true, sent: results });
+  return json({ ok: true, sent: results, outreach });
 });
+
+/** Uma mensagem da fila de recuperação/cobrança, se estiver no horário, no limite e no intervalo. */
+async function sendOutreach(settings: AutomationSettings): Promise<Record<string, unknown>> {
+  if (!settings.outreach_enabled) return { skipped: "desligado" };
+  if (!withinOutreachHours()) return { skipped: "fora do horário" };
+  const [{ today, last }] = await sql`
+    select count(*) filter (where (sent_at at time zone 'America/Fortaleza')::date = (now() at time zone 'America/Fortaleza')::date)::int as today,
+           max(sent_at) as last
+    from melhoraco.whatsapp_outreach where status = 'enviada'`;
+  if (today >= settings.outreach_daily_limit) return { skipped: "limite do dia" };
+  if (last && Date.now() - new Date(last).getTime() < 35 * 60_000) return { skipped: "intervalo" };
+
+  for (let tries = 0; tries < 5; tries++) {
+    const [item] = await sql`
+      select o.*, q.status as quote_status, q.payment_status,
+        exists (select 1 from melhoraco.quote_payments p where p.quote_id = q.id) as has_payment,
+        exists (select 1 from melhoraco.whatsapp_messages m where m.contact_phone = o.contact_phone and m.sent_at > now() - interval '7 days') as talking
+      from melhoraco.whatsapp_outreach o join melhoraco.quotes q on q.id = o.quote_id
+      where o.status = 'fila'
+      order by o.priority desc, q.created_at desc
+      limit 1`;
+    if (!item) return { skipped: "fila vazia" };
+    const stillOpen = item.kind === "recuperacao"
+      ? item.quote_status === "pendente"
+      : item.quote_status === "aprovado" && item.payment_status !== "paid" && !item.has_payment;
+    const skip = !stillOpen ? "orçamento não está mais em aberto" : item.talking ? "já está conversando com a loja" : null;
+    if (skip) {
+      await sql`update melhoraco.whatsapp_outreach set status = 'pulada', error = ${skip} where id = ${item.id}`;
+      continue;
+    }
+    const template = item.kind === "cobranca" ? settings.charge_text : settings.recovery_text;
+    const text = renderOutreach(template, item.contact_name ?? "", item.total == null ? null : Number(item.total));
+    if (!text) {
+      await sql`update melhoraco.whatsapp_outreach set status = 'pulada', error = 'sem valor para cobrar' where id = ${item.id}`;
+      continue;
+    }
+    const sent = await sendEvolutionText(sql, item.contact_phone, text, { automation: "outreach", kind: item.kind, quote_id: item.quote_id });
+    if (sent.ok) {
+      await sql`update melhoraco.whatsapp_outreach set status = 'enviada', sent_at = now(), error = null where id = ${item.id}`;
+      await sql`update melhoraco.quotes set last_follow_up = now() where id = ${item.quote_id}`;
+      return { sent: item.kind, quote_id: item.quote_id };
+    }
+    await sql`update melhoraco.whatsapp_outreach set status = 'falhou', error = ${sent.error} where id = ${item.id}`;
+    return { failed: item.kind, error: sent.error };
+  }
+  return { skipped: "nada enviável" };
+}
