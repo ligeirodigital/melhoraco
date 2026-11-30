@@ -1,6 +1,11 @@
 // Recebe eventos da Evolution API (WhatsApp Web, não oficial) e grava em melhoraco.whatsapp_messages.
 // Publicado como "melhoraco-evolution-webhook" sem JWT; exige ?s=<evolution_webhook_secret>.
+/* eslint-disable @typescript-eslint/no-explicit-any -- payloads da Evolution API não têm tipos */
 import postgres from "npm:postgres@3.4.4";
+import { adInfo, firstName, fillTemplate, isStopRequest, matchesKeywords, type AutomationSettings } from "../_shared/whatsappAutomation.ts";
+import { sendEvolutionMedia, sendEvolutionText } from "../_shared/evolutionSend.ts";
+
+declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void } | undefined;
 
 const sql = postgres(Deno.env.get("SUPABASE_DB_URL")!, { max: 1, prepare: false });
 
@@ -38,6 +43,84 @@ function bodyOf(msg: any): { type: string; text: string | null } {
   return { type: first.replace(/Message$/, ""), text: `[${first}]` };
 }
 
+const OWNER_ROLE = "admin";
+
+/** Formata 5585999998888 como (85) 99999-8888 para o cadastro de clientes. */
+function localPhone(phone: string): string {
+  const d = phone.replace(/\D/g, "");
+  const local = d.startsWith("55") && d.length >= 12 ? d.slice(2) : d;
+  const ddd = local.slice(0, 2), rest = local.slice(2);
+  return rest.length === 9 ? `(${ddd}) ${rest.slice(0, 5)}-${rest.slice(5)}` : `(${ddd}) ${rest.slice(0, 4)}-${rest.slice(4)}`;
+}
+
+/**
+ * Lead novo pelo WhatsApp: primeira mensagem de alguém que não é cliente, vinda de anúncio
+ * ou com palavra de interesse. Registra o lead, cria o orçamento e manda a resposta automática
+ * (cada parte só se estiver ligada na tela de Automação).
+ */
+async function handleInbound(phone: string, pushName: string | null, text: string | null, raw: any, waId: string) {
+  if (phone.startsWith("lid:")) return;
+  const [settings] = await sql`select * from melhoraco.whatsapp_automation where id = 1` as unknown as AutomationSettings[];
+  if (!settings) return;
+
+  const [lead] = await sql`select contact_phone, stopped_at from melhoraco.whatsapp_leads where contact_phone = ${phone}`;
+  if (lead) {
+    if (!lead.stopped_at && isStopRequest(text)) {
+      await sql`update melhoraco.whatsapp_leads set stopped_at = now(), stop_reason = 'cliente pediu para parar' where contact_phone = ${phone}`;
+    }
+    return;
+  }
+
+  const [{ n }] = await sql`select count(*)::int as n from melhoraco.whatsapp_messages where contact_phone = ${phone} and wa_message_id <> ${waId}`;
+  if (n > 0) return; // já conversava antes: não é lead novo
+  const key = phone.slice(-8);
+  const [known] = await sql`select id from melhoraco.clients where right(regexp_replace(coalesce(phone, ''), '[^0-9]', '', 'g'), 8) = ${key} limit 1`;
+  if (known) return; // cliente cadastrado: atendimento humano
+
+  const ad = adInfo(raw);
+  if (!ad && !matchesKeywords(text, settings.lead_keywords)) return;
+
+  const inserted = await sql`
+    insert into melhoraco.whatsapp_leads (contact_phone, contact_name, first_text, from_ad, ad_info)
+    values (${phone}, ${pushName}, ${text}, ${!!ad}, ${ad ? sql.json(ad) : null})
+    on conflict (contact_phone) do nothing returning contact_phone`;
+  if (!inserted.length) return; // outra entrega do mesmo evento já tratou
+
+  if (settings.auto_quote_enabled) {
+    try {
+      const [owner] = await sql`select user_id from melhoraco.user_roles where role = ${OWNER_ROLE} order by user_id limit 1`;
+      if (owner) {
+        const name = (pushName ?? "").trim() || `WhatsApp ${localPhone(phone)}`;
+        const [client] = await sql`
+          insert into melhoraco.clients (user_id, name, phone, notes)
+          values (${owner.user_id}, ${name}, ${localPhone(phone)}, 'Cadastrado automaticamente pelo WhatsApp')
+          returning id`;
+        const [quote] = await sql`
+          insert into melhoraco.quotes (user_id, client_id, status, stage, source, lead_origin, is_lead, notes, next_follow_up_at)
+          values (${owner.user_id}, ${client.id}, 'pendente', 'pendente', 'whatsapp', ${ad ? "Meta Ads" : "WhatsApp"}, true,
+                  ${`Criado automaticamente pela conversa do WhatsApp.\nPrimeira mensagem: ${(text ?? "").slice(0, 300)}`},
+                  (now() at time zone 'America/Fortaleza')::date + 1)
+          returning id`;
+        await sql`update melhoraco.whatsapp_leads set client_id = ${client.id}, quote_id = ${quote.id} where contact_phone = ${phone}`;
+      }
+    } catch (e) {
+      console.error("auto-quote", e);
+    }
+  }
+
+  if (settings.auto_reply_enabled) {
+    // Como no roteiro: o vídeo/foto primeiro, depois o texto da abertura.
+    if (settings.opening_media_url) {
+      const media = await sendEvolutionMedia(sql, phone, settings.opening_media_url, "", { automation: "opening_media" });
+      if (!media.ok) console.error("opening-media", media.error);
+    }
+    const body = fillTemplate(settings.auto_reply_text, firstName(pushName));
+    const sent = await sendEvolutionText(sql, phone, body, { automation: "auto_reply" });
+    if (sent.ok) await sql`update melhoraco.whatsapp_leads set auto_reply_at = now() where contact_phone = ${phone}`;
+    else console.error("auto-reply", sent.error);
+  }
+}
+
 const STATUS: Record<string, string> = {
   ERROR: "failed", PENDING: "sent", SERVER_ACK: "sent", DELIVERY_ACK: "delivered", READ: "read", PLAYED: "read",
   "0": "failed", "1": "sent", "2": "sent", "3": "delivered", "4": "read", "5": "read",
@@ -71,6 +154,11 @@ Deno.serve(async (req) => {
           values (${d.key.id}, ${fromMe ? "out" : "in"}, ${phone}, ${fromMe ? null : d.pushName ?? null}, ${type}, ${text},
                   ${fromMe ? "sent" : null}, to_timestamp(${ts}), ${sql.json(d)})
           on conflict (wa_message_id) do nothing`;
+        // Só mensagens novas (não as de sincronização) disparam a automação.
+        if (!fromMe && Date.now() / 1000 - ts < 600) {
+          const job = handleInbound(phone, d.pushName ?? null, text, d, d.key.id).catch((e) => console.error("automation", e));
+          if (typeof EdgeRuntime !== "undefined") EdgeRuntime.waitUntil(job); else await job;
+        }
       }
     } else if (event === "messages.update") {
       for (const d of items) {

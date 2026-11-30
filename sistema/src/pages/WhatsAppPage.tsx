@@ -1,4 +1,4 @@
-// Atendimento pelo WhatsApp: conversas recebidas pelo webhook (Cloud API) e resposta dentro da janela de 24h.
+// Atendimento pelo WhatsApp: conversas, lista do dia e automação do roteiro.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
@@ -7,6 +7,8 @@ import { ptBR } from "date-fns/locale";
 import { ArrowLeft, Check, CheckCheck, ExternalLink, KeyRound, Loader2, MessageCircle, Plus, Send, User as UserIcon } from "lucide-react";
 import { toast } from "sonner";
 import { MainLayout } from "@/components/MainLayout";
+import { ActionList } from "@/components/whatsapp/ActionList";
+import { AutomationSettings } from "@/components/whatsapp/AutomationSettings";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -279,6 +281,7 @@ export default function WhatsAppPage() {
   const { user, isAdmin } = useAuth();
   const isMobile = useIsMobile();
   const [selected, setSelected] = useState<string | null>(null);
+  const [tab, setTab] = useState<"conversas" | "hoje" | "automacao">("conversas");
 
   const messages = useQuery({
     queryKey: MESSAGES_KEY,
@@ -372,6 +375,35 @@ export default function WhatsAppPage() {
 
         {isAdmin && providerName === "cloud" && config.data && !config.data.hasToken && <ConnectCard onSaved={() => config.refetch()} />}
 
+        <nav className="flex gap-1 rounded-2xl bg-slate-100 p-1 w-fit" aria-label="Seções do WhatsApp">
+          {([
+            ["conversas", "Conversas"],
+            ["hoje", "Hoje"],
+            ["automacao", "Automação"],
+          ] as const).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setTab(id)}
+              className={cn("px-4 py-1.5 rounded-xl text-sm font-bold", tab === id ? "bg-white shadow-sm" : "text-muted-foreground")}
+            >
+              {label}
+              {id === "hoje" && waiting ? <span className="ml-1.5 text-emerald-600">{waiting}</span> : null}
+            </button>
+          ))}
+        </nav>
+
+        {tab === "hoje" && (
+          <div className="flex-1 min-h-[60vh] rounded-3xl border bg-slate-50/60 overflow-hidden">
+            <ActionList onOpenConversation={(phone) => { setSelected(phone); setTab("conversas"); }} />
+          </div>
+        )}
+        {tab === "automacao" && (
+          <div className="flex-1 min-h-[60vh] rounded-3xl border bg-slate-50/60 overflow-hidden">
+            <AutomationSettings />
+          </div>
+        )}
+        {tab === "conversas" && (
         <div className="flex-1 min-h-[60vh] rounded-3xl border bg-white overflow-hidden grid md:grid-cols-[340px_1fr]">
           {showList && (
             <div className={cn("overflow-y-auto border-r", isMobile && "h-full")}>
@@ -401,6 +433,7 @@ export default function WhatsAppPage() {
             )
           )}
         </div>
+        )}
       </div>
     </MainLayout>
   );

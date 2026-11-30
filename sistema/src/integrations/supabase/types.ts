@@ -1779,6 +1779,126 @@ export type Database = {
           },
         ]
       }
+      whatsapp_automation: {
+        Row: {
+          a1_minutes: number
+          a1_text: string
+          a2_media_url: string | null
+          a2_text: string
+          a3_hours: number
+          a3_text: string
+          auto_quote_enabled: boolean
+          auto_reply_enabled: boolean
+          auto_reply_text: string
+          b1_minutes: number
+          b1_text: string
+          b2_text: string
+          b3_hours: number
+          b3_text: string
+          followup_enabled: boolean
+          id: number
+          lead_keywords: string
+          opening_media_url: string | null
+          updated_at: string
+          updated_by: string | null
+        }
+        Insert: {
+          a1_minutes?: number
+          a1_text?: string
+          a2_media_url?: string | null
+          a2_text?: string
+          a3_hours?: number
+          a3_text?: string
+          auto_quote_enabled?: boolean
+          auto_reply_enabled?: boolean
+          auto_reply_text?: string
+          b1_minutes?: number
+          b1_text?: string
+          b2_text?: string
+          b3_hours?: number
+          b3_text?: string
+          followup_enabled?: boolean
+          id?: number
+          lead_keywords?: string
+          opening_media_url?: string | null
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Update: {
+          a1_minutes?: number
+          a1_text?: string
+          a2_media_url?: string | null
+          a2_text?: string
+          a3_hours?: number
+          a3_text?: string
+          auto_quote_enabled?: boolean
+          auto_reply_enabled?: boolean
+          auto_reply_text?: string
+          b1_minutes?: number
+          b1_text?: string
+          b2_text?: string
+          b3_hours?: number
+          b3_text?: string
+          followup_enabled?: boolean
+          id?: number
+          lead_keywords?: string
+          opening_media_url?: string | null
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Relationships: []
+      }
+      whatsapp_leads: {
+        Row: {
+          ad_info: Json | null
+          auto_reply_at: string | null
+          client_id: string | null
+          contact_name: string | null
+          contact_phone: string
+          created_at: string
+          first_text: string | null
+          followup_last_at: string | null
+          followup_seq: string | null
+          followup_step: number
+          from_ad: boolean
+          quote_id: string | null
+          stop_reason: string | null
+          stopped_at: string | null
+        }
+        Insert: {
+          ad_info?: Json | null
+          auto_reply_at?: string | null
+          client_id?: string | null
+          contact_name?: string | null
+          contact_phone: string
+          created_at?: string
+          first_text?: string | null
+          followup_last_at?: string | null
+          followup_seq?: string | null
+          followup_step?: number
+          from_ad?: boolean
+          quote_id?: string | null
+          stop_reason?: string | null
+          stopped_at?: string | null
+        }
+        Update: {
+          ad_info?: Json | null
+          auto_reply_at?: string | null
+          client_id?: string | null
+          contact_name?: string | null
+          contact_phone?: string
+          created_at?: string
+          first_text?: string | null
+          followup_last_at?: string | null
+          followup_seq?: string | null
+          followup_step?: number
+          from_ad?: boolean
+          quote_id?: string | null
+          stop_reason?: string | null
+          stopped_at?: string | null
+        }
+        Relationships: []
+      }
       whatsapp_messages: {
         Row: {
           body: string | null
@@ -1852,6 +1972,7 @@ export type Database = {
     }
     Functions: {
       whatsapp_provider: { Args: Record<PropertyKey, never>; Returns: string }
+      whatsapp_action_list: { Args: Record<PropertyKey, never>; Returns: Json }
       approve_public_quote: {
         Args: {
           p_quote_id: string
