@@ -9,6 +9,7 @@ import { toast } from "sonner";
 import { MainLayout } from "@/components/MainLayout";
 import { ActionList } from "@/components/whatsapp/ActionList";
 import { AutomationSettings } from "@/components/whatsapp/AutomationSettings";
+import { CustomerPhotos } from "@/components/whatsapp/CustomerPhotos";
 import { QuotePanel } from "@/components/whatsapp/QuotePanel";
 import { RobotDashboard } from "@/components/whatsapp/RobotDashboard";
 import { Button } from "@/components/ui/button";
@@ -359,7 +360,7 @@ export default function WhatsAppPage() {
   const [searchParams] = useSearchParams();
   // Vindo do CRM (?phone=55...): abre direto a conversa do cliente.
   const [selected, setSelected] = useState<string | null>(() => searchParams.get("phone"));
-  const [tab, setTab] = useState<"conversas" | "hoje" | "resultados" | "automacao">("conversas");
+  const [tab, setTab] = useState<"conversas" | "hoje" | "resultados" | "fotos" | "automacao">("conversas");
   const [filter, setFilter] = useState<InboxFilter>(() => (searchParams.get("phone") ? "todas" : "nao_respondidas"));
   const [search, setSearch] = useState("");
 
@@ -490,11 +491,12 @@ export default function WhatsAppPage() {
 
         {isAdmin && providerName === "cloud" && config.data && !config.data.hasToken && <ConnectCard onSaved={() => config.refetch()} />}
 
-        <nav className="flex gap-1 rounded-2xl bg-slate-100 p-1 w-fit" aria-label="Seções do WhatsApp">
+        <nav className="flex gap-1 rounded-2xl bg-slate-100 p-1 w-fit max-w-full overflow-x-auto" aria-label="Seções do WhatsApp">
           {([
             ["conversas", "Conversas"],
             ["hoje", "Hoje"],
             ["resultados", "Resultados"],
+            ["fotos", "Fotos"],
             ["automacao", "Automação"],
           ] as const).map(([id, label]) => (
             <button
@@ -517,6 +519,11 @@ export default function WhatsAppPage() {
         {tab === "resultados" && (
           <div className="flex-1 min-h-[60vh] rounded-3xl border bg-slate-50/60 overflow-hidden">
             <RobotDashboard />
+          </div>
+        )}
+        {tab === "fotos" && (
+          <div className="flex-1 min-h-[60vh] rounded-3xl border bg-slate-50/60 overflow-auto">
+            <CustomerPhotos />
           </div>
         )}
         {tab === "automacao" && (

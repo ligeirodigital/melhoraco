@@ -3,11 +3,11 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- payloads da Evolution API não têm tipos */
 import postgres from "npm:postgres@3.4.4";
 import {
-  adInfo, brlToNumber, cardClosingMessage, detectPayChoice, digitItems, fillFaqAnswer, fillTemplate, firstName,
+  adInfo, brlShort, brlToNumber, cardClosingMessage, detectPayChoice, digitItems, fillFaqAnswer, fillTemplate, firstName,
   isStopRequest, matchesKeywords, matchFaq, parseHouseNumber, pixClosingMessage, pixLinkClosingMessage, QUOTE_MARKER, quoteValues,
-  renderHousesQuote, withUpsell, type AutomationSettings,
+  referralCandidates, referralLine, renderHousesQuote, withUpsell, type AutomationSettings,
 } from "../_shared/whatsappAutomation.ts";
-import { sendEvolutionMedia, sendEvolutionText } from "../_shared/evolutionSend.ts";
+import { appSecret, sendEvolutionMedia, sendEvolutionText } from "../_shared/evolutionSend.ts";
 import { transcribeWhatsAppAudio } from "../_shared/audioTranscription.ts";
 
 declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void } | undefined;
@@ -58,6 +58,99 @@ function localPhone(phone: string): string {
   return rest.length === 9 ? `(${ddd}) ${rest.slice(0, 5)}-${rest.slice(5)}` : `(${ddd}) ${rest.slice(0, 4)}-${rest.slice(4)}`;
 }
 
+/** Código de indicação ativo na mensagem, se houver. */
+async function referralIn(text: string | null): Promise<string | null> {
+  for (const code of referralCandidates(text)) {
+    const [r] = await sql`select melhoraco.find_referral(${code}) as code`;
+    if (r?.code) return r.code as string;
+  }
+  return null;
+}
+
+/** Soma dos itens do orçamento (sem frete/instalação). */
+async function itemsSum(quoteId: string): Promise<number> {
+  const [{ sum }] = await sql`
+    select coalesce(sum(coalesce(quantity, 1) * coalesce(unit_price, 0)), 0)::float as sum
+    from melhoraco.quote_items where quote_id = ${quoteId}`;
+  return Number(sum) || 0;
+}
+
+/** 10% de desconto de indicação no orçamento (valor fixo, que o link de pagamento entende). */
+async function applyReferralDiscount(quoteId: string, code: string): Promise<number> {
+  const sum = await itemsSum(quoteId);
+  const discount = Math.round(sum * 10) / 100;
+  await sql`
+    update melhoraco.quotes set discount_type = 'fixed', discount_amount = ${discount}, referral_code = ${code},
+      notes = coalesce(notes, '') || ${`\nIndicação: código ${code} (10%)`}, updated_at = now()
+    where id = ${quoteId}`;
+  return Math.round((sum - discount) * 100) / 100;
+}
+
+/** Lead mandou um código de indicação: aplica 10% e responde com o novo total (ou pede o número da casa). */
+async function handleReferral(lead: any, phone: string, code: string, settings: AutomationSettings) {
+  if (lead.referral_code) return; // já aplicado
+  await sql`update melhoraco.whatsapp_leads set referral_code = ${code} where contact_phone = ${phone}`;
+  if (!lead.quote_id) return;
+  const total = await applyReferralDiscount(lead.quote_id, code);
+  await new Promise((r) => setTimeout(r, 2500));
+  const body = total > 0
+    ? settings.referral_reply_text.replace(/\{cupom\}/g, () => code).replace(/\{total\}/g, () => brlShort(total))
+    : `Código *${code}* aplicado ✅ 10% de desconto!\nMe manda o número da casa que eu já calculo com o desconto 😉`;
+  // Marcado como orçamento do robô: o fechamento e as casas adicionais seguem normalmente.
+  await sendEvolutionText(sql, phone, body, { automation: "auto_price", referral: code });
+}
+
+/**
+ * Cliente que recebeu o pós-venda ou a reativação mandou foto: guarda (pasta privada) para usar nos
+ * anúncios e agradece uma vez.
+ */
+async function saveCustomerPhoto(phone: string, waId: string, caption: string | null) {
+  if (phone.startsWith("lid:")) return;
+  const key = phone.slice(-8);
+  const [ctx] = await sql`
+    select q.id as quote_id, q.client_id from melhoraco.quotes q join melhoraco.clients c on c.id = q.client_id
+    where right(regexp_replace(coalesce(c.phone, ''), '[^0-9]', '', 'g'), 8) = ${key}
+      and (q.postsale_sent_at > now() - interval '30 days'
+           or exists (select 1 from melhoraco.whatsapp_outreach o where o.quote_id = q.id and o.kind = 'reativacao'
+                        and o.status = 'enviada' and o.sent_at > now() - interval '30 days'))
+    order by q.created_at desc limit 1`;
+  if (!ctx) return;
+  const [base, apiKey, instance] = await Promise.all([appSecret(sql, "evolution_url"), appSecret(sql, "evolution_api_key"), appSecret(sql, "evolution_instance")]);
+  if (!base || !apiKey || !instance) return;
+  const media = await fetch(`${base.replace(/\/+$/, "")}/chat/getBase64FromMediaMessage/${encodeURIComponent(instance)}`, {
+    method: "POST",
+    headers: { apikey: apiKey, "Content-Type": "application/json" },
+    body: JSON.stringify({ message: { key: { id: waId } }, convertToMp4: false }),
+  });
+  const m = await media.json().catch(() => ({}));
+  if (!media.ok || !m?.base64) return console.error("photo-download", media.status, m?.message);
+  const mime = String(m.mimetype || "image/jpeg").split(";")[0];
+  const ext = mime.includes("png") ? "png" : mime.includes("webp") ? "webp" : "jpg";
+  const bin = atob(String(m.base64).replace(/^data:[^,]+,/, ""));
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  const path = `${ctx.quote_id}/${waId}.${ext}`;
+  const up = await fetch(`${Deno.env.get("SUPABASE_URL")}/storage/v1/object/fotos-clientes/${path}`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")}`, "Content-Type": mime, "x-upsert": "true" },
+    body: bytes,
+  });
+  if (!up.ok) return console.error("photo-upload", up.status, await up.text().catch(() => ""));
+  const [{ before }] = await sql`
+    select count(*)::int as before from melhoraco.customer_photos where quote_id = ${ctx.quote_id}`;
+  await sql`
+    insert into melhoraco.customer_photos (quote_id, client_id, contact_phone, wa_message_id, storage_path, caption)
+    values (${ctx.quote_id}, ${ctx.client_id}, ${phone}, ${waId}, ${path}, ${caption})
+    on conflict (wa_message_id) do nothing`;
+  if (before === 0) {
+    const [settings] = await sql`select photo_thanks_text from melhoraco.whatsapp_automation where id = 1`;
+    if (settings?.photo_thanks_text) {
+      await new Promise((r) => setTimeout(r, 2500));
+      await sendEvolutionText(sql, phone, settings.photo_thanks_text, { automation: "photo_thanks", quote_id: ctx.quote_id });
+    }
+  }
+}
+
 /**
  * Lead novo pelo WhatsApp: primeira mensagem de alguém que não é cliente, vinda de anúncio
  * ou com palavra de interesse. Registra o lead, cria o orçamento e manda a resposta automática
@@ -75,6 +168,8 @@ async function handleInbound(phone: string, pushName: string | null, text: strin
       await sql`update melhoraco.whatsapp_leads set stopped_at = now(), stop_reason = 'cliente pediu para parar' where contact_phone = ${phone}`;
       return;
     }
+    const code = await referralIn(text);
+    if (code) return handleReferral(lead, phone, code, settings);
     await handleLeadMessage(lead, phone, type, text, settings);
     return;
   }
@@ -86,11 +181,12 @@ async function handleInbound(phone: string, pushName: string | null, text: strin
   if (known) return; // cliente cadastrado: atendimento humano
 
   const ad = adInfo(raw);
-  if (!ad && !matchesKeywords(text, settings.lead_keywords)) return;
+  const referral = await referralIn(text);
+  if (!ad && !referral && !matchesKeywords(text, settings.lead_keywords)) return;
 
   const inserted = await sql`
-    insert into melhoraco.whatsapp_leads (contact_phone, contact_name, first_text, from_ad, ad_info)
-    values (${phone}, ${pushName}, ${text}, ${!!ad}, ${ad ? sql.json(ad) : null})
+    insert into melhoraco.whatsapp_leads (contact_phone, contact_name, first_text, from_ad, ad_info, referral_code)
+    values (${phone}, ${pushName}, ${text}, ${!!ad}, ${ad ? sql.json(ad) : null}, ${referral})
     on conflict (contact_phone) do nothing returning contact_phone`;
   if (!inserted.length) return; // outra entrega do mesmo evento já tratou
 
@@ -208,7 +304,9 @@ async function autoPrice(lead: any, phone: string, numero: string, quoteMsg: { a
   const full = Number(product.compare_at_price ?? product.price);
   const next = [...houses, numero];
   await new Promise((r) => setTimeout(r, 4000)); // tempo de "calcular"
-  const body = renderHousesQuote(settings.price_quote_text, next, unit, full);
+  let body = renderHousesQuote(settings.price_quote_text, next, unit, full);
+  const referralTotal = lead.referral_code ? Math.round(next.join("").length * unit * 90) / 100 : null;
+  if (lead.referral_code && referralTotal) body += `\n\n${referralLine(lead.referral_code, referralTotal)}`;
   const sent = await sendEvolutionText(sql, phone, body, { automation: "auto_price", numero, houses: next });
   if (!sent.ok) return console.error("auto-price", sent.error);
   await sql`update melhoraco.whatsapp_leads set houses = ${next} where contact_phone = ${phone}`;
@@ -228,6 +326,7 @@ async function autoPrice(lead: any, phone: string, numero: string, quoteMsg: { a
         update melhoraco.quotes set notes = coalesce(notes, '') || ${`\nCasa ${numero} (orçamento automático 15cm)`}, updated_at = now()
         where id = ${lead.quote_id}`;
     });
+    if (lead.referral_code) await applyReferralDiscount(lead.quote_id, lead.referral_code);
   } catch (e) {
     console.error("auto-price items", e);
   }
@@ -239,9 +338,8 @@ async function autoPrice(lead: any, phone: string, numero: string, quoteMsg: { a
  */
 async function paymentLinkFor(lead: any, total: number): Promise<string | null> {
   if (!lead.quote_id) return null;
-  const [{ sum }] = await sql`
-    select coalesce(sum(coalesce(quantity, 1) * coalesce(unit_price, 0)), 0)::float as sum
-    from melhoraco.quote_items where quote_id = ${lead.quote_id}`;
+  // Total do sistema (itens + taxas − desconto de indicação) tem que bater com o da mensagem.
+  const [{ sum }] = await sql`select melhoraco.quote_total(${lead.quote_id})::float as sum`;
   if (Math.abs(Number(sum) - total) > 0.01) return null;
   const res = await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/melhoraco-infinitypay-create-link`, {
     method: "POST",
@@ -331,6 +429,7 @@ Deno.serve(async (req) => {
                   where wa_message_id = ${d.key.id}`;
               }
             }
+            if (type === "image") await saveCustomerPhoto(phone, d.key.id, d.message?.imageMessage?.caption ?? null).catch((e) => console.error("photo", e));
             await handleInbound(phone, d.pushName ?? null, body, d, d.key.id, kind);
           })().catch((e) => console.error("automation", e));
           if (typeof EdgeRuntime !== "undefined") EdgeRuntime.waitUntil(job); else await job;
