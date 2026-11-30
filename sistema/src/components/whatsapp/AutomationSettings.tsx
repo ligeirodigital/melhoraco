@@ -1,0 +1,195 @@
+// Tela de automação do WhatsApp: liga/desliga cada parte e edita os textos do roteiro.
+import { useEffect, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Loader2, Save, Zap } from "lucide-react";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Switch } from "@/components/ui/switch";
+import { Textarea } from "@/components/ui/textarea";
+import { supabase } from "@/integrations/supabase/client";
+import type { Tables } from "@/integrations/supabase/types";
+import { useAuth } from "@/hooks/useAuth";
+import { reportError } from "@/lib/reportError";
+
+type Settings = Tables<"whatsapp_automation">;
+const KEY = ["whatsapp-automation"] as const;
+
+function Toggle({ label, hint, checked, onChange, disabled }: { label: string; hint: string; checked: boolean; onChange: (v: boolean) => void; disabled?: boolean }) {
+  return (
+    <label className="flex items-start justify-between gap-4 rounded-2xl border bg-white p-4">
+      <span>
+        <span className="font-bold block">{label}</span>
+        <span className="text-xs text-muted-foreground">{hint}</span>
+      </span>
+      <Switch checked={checked} onCheckedChange={onChange} disabled={disabled} />
+    </label>
+  );
+}
+
+function Message({ label, hint, value, onChange, disabled }: { label: string; hint?: string; value: string; onChange: (v: string) => void; disabled?: boolean }) {
+  return (
+    <div className="space-y-1.5">
+      <Label className="font-bold">{label}</Label>
+      {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
+      <Textarea rows={Math.min(10, Math.max(3, value.split("\n").length + 1))} value={value} onChange={(e) => onChange(e.target.value)} disabled={disabled} />
+    </div>
+  );
+}
+
+function Wait({ label, unit, value, onChange, disabled }: { label: string; unit: string; value: number; onChange: (v: number) => void; disabled?: boolean }) {
+  return (
+    <div className="flex items-center gap-2 text-sm">
+      <span className="text-muted-foreground">{label}</span>
+      <Input type="number" min={1} className="w-20 h-8" value={value} onChange={(e) => onChange(Number(e.target.value) || 0)} disabled={disabled} />
+      <span className="text-muted-foreground">{unit}</span>
+    </div>
+  );
+}
+
+export function AutomationSettings() {
+  const { isAdmin } = useAuth();
+  const queryClient = useQueryClient();
+  const [form, setForm] = useState<Settings | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  const settings = useQuery({
+    queryKey: KEY,
+    queryFn: async () => {
+      const { data, error } = await supabase.from("whatsapp_automation").select("*").eq("id", 1).single();
+      if (error) throw error;
+      return data;
+    },
+  });
+
+  const stats = useQuery({
+    queryKey: ["whatsapp-leads-stats"],
+    queryFn: async () => {
+      const since = new Date(Date.now() - 7 * 86_400_000).toISOString();
+      const { data, error } = await supabase.from("whatsapp_leads").select("from_ad, auto_reply_at, followup_step, stop_reason").gte("created_at", since);
+      if (error) throw error;
+      const rows = data ?? [];
+      return {
+        leads: rows.length,
+        fromAd: rows.filter((r) => r.from_ad).length,
+        replied: rows.filter((r) => r.auto_reply_at).length,
+        inFollowup: rows.filter((r) => r.followup_step > 0).length,
+        won: rows.filter((r) => r.stop_reason === "pedido aprovado").length,
+      };
+    },
+  });
+
+  useEffect(() => {
+    if (settings.data && !form) setForm(settings.data);
+  }, [settings.data, form]);
+
+  if (settings.isLoading || !form) {
+    return settings.error
+      ? <div className="p-6 text-sm text-destructive">Não foi possível carregar a automação.</div>
+      : <div className="p-4 space-y-3">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-16 w-full" />)}</div>;
+  }
+
+  const set = <K extends keyof Settings>(key: K, value: Settings[K]) => setForm((f) => (f ? { ...f, [key]: value } : f));
+  const ro = !isAdmin;
+  const dirty = JSON.stringify(form) !== JSON.stringify(settings.data);
+
+  const save = async () => {
+    setSaving(true);
+    const { id: _id, updated_at: _u, updated_by: _b, ...patch } = form;
+    const { data: auth } = await supabase.auth.getUser();
+    const { error } = await supabase
+      .from("whatsapp_automation")
+      .update({ ...patch, opening_media_url: patch.opening_media_url?.trim() || null, a2_media_url: patch.a2_media_url?.trim() || null, updated_at: new Date().toISOString(), updated_by: auth.user?.id ?? null })
+      .eq("id", 1);
+    setSaving(false);
+    if (error) return reportError(error, { scope: "whatsapp/automation-save" });
+    toast.success("Automação salva");
+    setForm(null);
+    await queryClient.invalidateQueries({ queryKey: KEY });
+  };
+
+  return (
+    <div className="p-4 md:p-6 space-y-8 overflow-y-auto">
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <h2 className="font-black text-xl flex items-center gap-2"><Zap className="w-5 h-5 text-amber-500" /> Automação do roteiro</h2>
+          <p className="text-sm text-muted-foreground max-w-2xl">
+            Vale só para <b>leads novos</b>: primeira mensagem de quem não é cliente cadastrado e veio de anúncio ou falou de preço/número/interesse.
+            Clientes e contatos pessoais nunca recebem nada automático. Follow-ups só de segunda a sábado, das 8h às 20h, e param se o cliente pedir, se o pedido for aprovado ou após 14 dias.
+          </p>
+        </div>
+        {isAdmin && (
+          <Button onClick={save} disabled={!dirty || saving}>
+            {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4 mr-1" />} Salvar
+          </Button>
+        )}
+      </div>
+
+      {stats.data && (
+        <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+          {[
+            ["Leads (7 dias)", stats.data.leads],
+            ["Vieram de anúncio", stats.data.fromAd],
+            ["Receberam abertura", stats.data.replied],
+            ["Em follow-up", stats.data.inFollowup],
+            ["Viraram pedido", stats.data.won],
+          ].map(([label, value]) => (
+            <div key={label as string} className="rounded-2xl border bg-white p-3">
+              <div className="text-2xl font-black">{value}</div>
+              <div className="text-xs text-muted-foreground">{label}</div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div className="grid md:grid-cols-3 gap-3">
+        <Toggle label="Abertura automática" hint="Responde na hora o lead novo com a abertura do roteiro." checked={form.auto_reply_enabled} onChange={(v) => set("auto_reply_enabled", v)} disabled={ro} />
+        <Toggle label="Orçamento automático" hint="Cada lead novo vira cliente + orçamento pendente no sistema." checked={form.auto_quote_enabled} onChange={(v) => set("auto_quote_enabled", v)} disabled={ro} />
+        <Toggle label="Follow-up automático" hint="Manda as mensagens 2 e 4 do roteiro quando o cliente some." checked={form.followup_enabled} onChange={(v) => set("followup_enabled", v)} disabled={ro} />
+      </div>
+
+      <section className="space-y-4">
+        <h3 className="font-black">1 · Abertura</h3>
+        <div className="space-y-1.5">
+          <Label className="font-bold">Vídeo ou foto antes da abertura (link, opcional)</Label>
+          <Input placeholder="https://… .mp4 ou .jpg" value={form.opening_media_url ?? ""} onChange={(e) => set("opening_media_url", e.target.value)} disabled={ro} />
+        </div>
+        <Message label="Texto da abertura" hint="Use {nome} para o primeiro nome do cliente (some quando não dá para saber)." value={form.auto_reply_text} onChange={(v) => set("auto_reply_text", v)} disabled={ro} />
+      </section>
+
+      <section className="space-y-4">
+        <h3 className="font-black">2 · Não respondeu à abertura</h3>
+        <Wait label="1ª mensagem" unit="minutos depois da abertura" value={form.a1_minutes} onChange={(v) => set("a1_minutes", v)} disabled={ro} />
+        <Message label="1ª" value={form.a1_text} onChange={(v) => set("a1_text", v)} disabled={ro} />
+        <div className="space-y-1.5">
+          <Label className="font-bold">Foto da fachada para a 2ª (link, opcional)</Label>
+          <p className="text-xs text-muted-foreground">Sem foto, a linha com 👆 sai da mensagem automaticamente.</p>
+          <Input placeholder="https://… .jpg" value={form.a2_media_url ?? ""} onChange={(e) => set("a2_media_url", e.target.value)} disabled={ro} />
+        </div>
+        <Message label="2ª · dia seguinte, a partir das 9h" value={form.a2_text} onChange={(v) => set("a2_text", v)} disabled={ro} />
+        <Wait label="3ª mensagem" unit="horas depois da 2ª" value={form.a3_hours} onChange={(v) => set("a3_hours", v)} disabled={ro} />
+        <Message label="3ª · última" value={form.a3_text} onChange={(v) => set("a3_text", v)} disabled={ro} />
+      </section>
+
+      <section className="space-y-4">
+        <h3 className="font-black">4 · Recebeu o orçamento e sumiu</h3>
+        <p className="text-xs text-muted-foreground">
+          Começa quando você manda a mensagem "Seu orçamento Melhoraço" (copiada do /interno). {"{total}"}, {"{economia}"} e {"{parcela}"} vêm desse orçamento; se não der para ler os valores, a mensagem não é enviada.
+        </p>
+        <Wait label="1ª mensagem" unit="minutos depois do orçamento" value={form.b1_minutes} onChange={(v) => set("b1_minutes", v)} disabled={ro} />
+        <Message label="1ª" value={form.b1_text} onChange={(v) => set("b1_text", v)} disabled={ro} />
+        <Message label="2ª · dia seguinte, a partir das 9h" value={form.b2_text} onChange={(v) => set("b2_text", v)} disabled={ro} />
+        <Wait label="3ª mensagem" unit="horas depois da 2ª" value={form.b3_hours} onChange={(v) => set("b3_hours", v)} disabled={ro} />
+        <Message label="3ª · última" value={form.b3_text} onChange={(v) => set("b3_text", v)} disabled={ro} />
+      </section>
+
+      <section className="space-y-2">
+        <h3 className="font-black">Quem conta como lead</h3>
+        <p className="text-xs text-muted-foreground">Além de quem chega por anúncio, a primeira mensagem precisa ter uma destas palavras (separe por vírgula).</p>
+        <Textarea rows={3} value={form.lead_keywords} onChange={(e) => set("lead_keywords", e.target.value)} disabled={ro} />
+      </section>
+    </div>
+  );
+}

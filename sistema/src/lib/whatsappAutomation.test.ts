@@ -1,0 +1,114 @@
+import { describe, expect, it } from "vitest";
+import {
+  adInfo,
+  currentSequence,
+  dueStep,
+  fillVars,
+  quoteValues,
+  withoutPhotoLine,
+  fillTemplate,
+  firstName,
+  isStopRequest,
+  matchesKeywords,
+  withinSendingHours,
+} from "../../supabase/functions/_shared/whatsappAutomation";
+
+const settings = { followup1_hours: 24, followup2_hours: 48 };
+const open = { followup1_at: null, followup2_at: null, stopped_at: null };
+const now = new Date("2026-12-02T15:00:00Z"); // quarta, 12h em Fortaleza
+const hoursAgo = (h: number) => new Date(now.getTime() - h * 3_600_000).toISOString();
+
+describe("firstName / fillTemplate", () => {
+  it("usa só o primeiro nome quando parece nome de pessoa", () => {
+    expect(firstName("maria das graças")).toBe("Maria");
+    expect(firstName("🔥 Loja")).toBe("");
+    expect(firstName("J")).toBe("");
+    expect(firstName(null)).toBe("");
+  });
+  it("encaixa o nome ou some com ele", () => {
+    expect(fillTemplate("Oi{nome}! Tudo bem?", "Ana")).toBe("Oi Ana! Tudo bem?");
+    expect(fillTemplate("Oi{nome}! Tudo bem?", "")).toBe("Oi! Tudo bem?");
+    expect(fillTemplate("Oi{nome}, tudo bem?", "")).toBe("Oi, tudo bem?");
+  });
+});
+
+describe("detecção de lead", () => {
+  it("reconhece anúncio de clique para WhatsApp", () => {
+    const raw = { message: { extendedTextMessage: { text: "oi", contextInfo: { externalAdReply: { title: "Números de inox", sourceId: "123" } } } } };
+    expect(adInfo(raw)).toMatchObject({ title: "Números de inox", sourceId: "123" });
+    expect(adInfo({ message: { conversation: "oi" }, contextInfo: { conversionSource: "FB_Ads" } })).toMatchObject({ conversionSource: "FB_Ads" });
+    expect(adInfo({ message: { conversation: "oi" } })).toBeNull();
+  });
+  it("casa palavras de interesse sem acento e sem caixa", () => {
+    const kw = "interesse, preço, número";
+    expect(matchesKeywords("Olá! Tenho INTERESSE e queria mais informações", kw)).toBe(true);
+    expect(matchesKeywords("qual o preco?", kw)).toBe(true);
+    expect(matchesKeywords("bom dia, tudo bem?", kw)).toBe(false);
+  });
+  it("entende pedido para parar", () => {
+    expect(isStopRequest("Parar")).toBe(true);
+    expect(isStopRequest("não tenho interesse")).toBe(true);
+    expect(isStopRequest("quero o de 20cm")).toBe(false);
+  });
+});
+
+const cfg = { a1_minutes: 30, a3_hours: 48, b1_minutes: 60, b3_hours: 48 };
+const fresh = { followup_seq: null, followup_step: 0, followup_last_at: null, stopped_at: null } as const;
+
+describe("sequências do roteiro", () => {
+  it("abertura sem resposta: 1ª mensagem 30 min depois", () => {
+    const f = { lastIn: hoursAgo(1), firstOut: hoursAgo(0.9), lastOut: hoursAgo(0.9), quoteSentAt: null };
+    expect(currentSequence(f)).toBe("abertura");
+    expect(dueStep(fresh, f, cfg, now)).toEqual({ seq: "abertura", step: 1 });
+    expect(dueStep(fresh, { ...f, lastOut: hoursAgo(0.2) }, cfg, now)).toBeNull();
+  });
+  it("2ª no dia seguinte a partir das 9h, 3ª 48h depois", () => {
+    const f = { lastIn: hoursAgo(80), firstOut: hoursAgo(79), lastOut: hoursAgo(20), quoteSentAt: null };
+    const s1 = { followup_seq: "abertura", followup_step: 1, followup_last_at: hoursAgo(20), stopped_at: null } as const;
+    expect(dueStep(s1, f, cfg, now)).toEqual({ seq: "abertura", step: 2 });
+    const sameDay = { ...s1, followup_last_at: hoursAgo(2) };
+    expect(dueStep(sameDay, { ...f, lastOut: hoursAgo(2) }, cfg, now)).toBeNull();
+    const s2 = { ...s1, followup_step: 2, followup_last_at: hoursAgo(49) };
+    expect(dueStep(s2, { ...f, lastOut: hoursAgo(49) }, cfg, now)).toEqual({ seq: "abertura", step: 3 });
+    expect(dueStep({ ...s2, followup_step: 3 }, f, cfg, now)).toBeNull();
+  });
+  it("orçamento enviado e cliente sumiu: sequência B, 1h depois", () => {
+    const f = { lastIn: hoursAgo(3), firstOut: hoursAgo(5), lastOut: hoursAgo(2), quoteSentAt: hoursAgo(2) };
+    expect(currentSequence(f)).toBe("orcamento");
+    expect(dueStep(fresh, f, cfg, now)).toEqual({ seq: "orcamento", step: 1 });
+  });
+  it("cliente respondeu: nada automático e o roteiro recomeça depois", () => {
+    expect(currentSequence({ lastIn: hoursAgo(1), firstOut: hoursAgo(5), lastOut: hoursAgo(2), quoteSentAt: null })).toBeNull();
+    const s1 = { followup_seq: "abertura", followup_step: 2, followup_last_at: hoursAgo(10), stopped_at: null } as const;
+    const f = { lastIn: hoursAgo(5), firstOut: hoursAgo(30), lastOut: hoursAgo(4), quoteSentAt: hoursAgo(4) };
+    expect(dueStep(s1, f, cfg, now)).toEqual({ seq: "orcamento", step: 1 });
+  });
+  it("conversa fora do roteiro fica com o atendente", () => {
+    expect(currentSequence({ lastIn: hoursAgo(5), firstOut: hoursAgo(10), lastOut: hoursAgo(4), quoteSentAt: null })).toBeNull();
+  });
+  it("respeita o horário comercial de Fortaleza", () => {
+    expect(withinSendingHours(now)).toBe(true);
+    expect(withinSendingHours(new Date("2026-12-02T02:00:00Z"))).toBe(false); // 23h
+    expect(withinSendingHours(new Date("2026-12-06T15:00:00Z"))).toBe(false); // domingo
+  });
+});
+
+describe("valores do orçamento", () => {
+  const quote = `Seu orçamento Melhoraço ✅
+
+Casa 245 · 3 dígitos · 15cm inox
+
+De R$270 ➜ por *R$177*
+Você economiza R$93 🔥
+💳 ou 3x de R$59 sem juros no cartão`;
+  it("lê total, economia e parcela da mensagem copiada do /interno", () => {
+    expect(quoteValues(quote)).toEqual({ total: "R$177", economia: "R$93", parcela: "R$59" });
+  });
+  it("não manda mensagem com valor faltando", () => {
+    expect(fillVars("por {total} ({economia})", { total: "R$177", economia: "R$93" })).toBe("por R$177 (R$93)");
+    expect(fillVars("por {total}", {})).toBeNull();
+  });
+  it("sem foto, tira a linha que aponta para ela", () => {
+    expect(withoutPhotoLine("Bom dia! Olha 👆\n\nPronta entrega.\nQual o número?")).toBe("Pronta entrega.\nQual o número?");
+  });
+});
