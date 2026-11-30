@@ -20,6 +20,10 @@ export interface AutomationSettings {
   b3_text: string;
   auto_price_enabled: boolean;
   price_quote_text: string;
+  outreach_enabled: boolean;
+  outreach_daily_limit: number;
+  recovery_text: string;
+  charge_text: string;
 }
 
 /** Marca da mensagem de orçamento copiada da página /interno. */
@@ -175,7 +179,7 @@ export function quoteValues(body: string | null | undefined): Record<string, str
 /** Troca {variáveis}; devolve null se faltar alguma (melhor não mandar do que mandar errado). */
 export function fillVars(template: string, vars: Record<string, string>): string | null {
   let missing = false;
-  const out = template.replace(/\{(total|economia|parcela)\}/g, (_m, k) => {
+  const out = template.replace(/\{(total|economia|parcela)\}/g, (_m, k: string) => {
     if (!vars[k]) missing = true;
     return vars[k] ?? "";
   });
@@ -224,11 +228,23 @@ export function priceQuote(digitos: number, unit: number, fullUnit: number) {
 
 export function fillQuoteTemplate(template: string, numero: string, digitos: number, unit: number, fullUnit: number): string {
   const q = priceQuote(digitos, unit, fullUnit);
-  return template
-    .replace(/\{numero\}/g, numero)
-    .replace(/\{digitos\}/g, String(digitos))
-    .replace(/\{de\}/g, brlShort(q.de))
-    .replace(/\{total\}/g, brlShort(q.total))
-    .replace(/\{economia\}/g, brlShort(q.economia))
-    .replace(/\{parcela\}/g, brlShort(q.parcela));
+  const vars: Record<string, string> = {
+    numero, digitos: String(digitos), de: brlShort(q.de), total: brlShort(q.total), economia: brlShort(q.economia), parcela: brlShort(q.parcela),
+  };
+  // Substituição por função: "R$" no valor não pode virar padrão de replace ($1, $&...).
+  return template.replace(/\{(numero|digitos|de|total|economia|parcela)\}/g, (_m, k: string) => vars[k]);
+}
+
+/** Recuperação/cobrança: troca {nome}, {total} e {total_frase} (": *R$177*" ou nada quando não há valor). */
+export function renderOutreach(template: string, name: string, total: number | null): string | null {
+  if (/\{total\}/.test(template) && !total) return null; // cobrança sem valor: não manda
+  return fillTemplate(template, firstName(name))
+    .replace(/\{total_frase\}/g, () => (total ? `: *${brlShort(total)}*` : ""))
+    .replace(/\{total\}/g, () => (total ? brlShort(total) : ""));
+}
+
+/** Fortaleza: segunda a sábado, 9h às 19h (janela mais curta para recuperação). */
+export function withinOutreachHours(now = new Date()): boolean {
+  const local = new Date(now.getTime() - 3 * 3_600_000);
+  return local.getUTCDay() !== 0 && local.getUTCHours() >= 9 && local.getUTCHours() < 19;
 }
