@@ -1,11 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { brlShort, cardClosingMessage, pixClosingMessage } from "./whatsappClosing";
+import { brlShort, cardClosingMessage, pixClosingMessage, pixLinkClosingMessage } from "./whatsappClosing";
 
 describe("fechamento do roteiro", () => {
   it("Pix com total e chave", () => {
     const m = pixClosingMessage(236);
     expect(m).toContain("Total: *R$236*");
     expect(m).toContain("Chave Pix (celular): 85992753337");
+  });
+  it("Pix pelo link, sem a chave", () => {
+    const m = pixLinkClosingMessage(236, "https://melhoraco.vercel.app/sistema/pagar/abcd2345");
+    expect(m).toContain("Total: *R$236* no Pix");
+    expect(m).toContain("/pagar/abcd2345");
+    expect(m).not.toContain("85992753337");
   });
   it("cartão com parcela e link", () => {
     const m = cardClosingMessage(236, "https://pay.example/x");

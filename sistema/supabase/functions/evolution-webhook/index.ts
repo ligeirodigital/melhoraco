@@ -4,7 +4,7 @@
 import postgres from "npm:postgres@3.4.4";
 import {
   adInfo, brlToNumber, cardClosingMessage, detectPayChoice, digitItems, fillFaqAnswer, fillTemplate, firstName,
-  isStopRequest, matchesKeywords, matchFaq, parseHouseNumber, pixClosingMessage, QUOTE_MARKER, quoteValues,
+  isStopRequest, matchesKeywords, matchFaq, parseHouseNumber, pixClosingMessage, pixLinkClosingMessage, QUOTE_MARKER, quoteValues,
   renderHousesQuote, type AutomationSettings,
 } from "../_shared/whatsappAutomation.ts";
 import { sendEvolutionMedia, sendEvolutionText } from "../_shared/evolutionSend.ts";
@@ -233,6 +233,29 @@ async function autoPrice(lead: any, phone: string, numero: string, quoteMsg: { a
 }
 
 /**
+ * Link curto de pagamento (Pix ou cartão) do orçamento do lead, só quando o orçamento do sistema
+ * tem o mesmo total da mensagem; senão null (fica com a chave Pix ou com o atendente).
+ */
+async function paymentLinkFor(lead: any, total: number): Promise<string | null> {
+  if (!lead.quote_id) return null;
+  const [{ sum }] = await sql`
+    select coalesce(sum(coalesce(quantity, 1) * coalesce(unit_price, 0)), 0)::float as sum
+    from melhoraco.quote_items where quote_id = ${lead.quote_id}`;
+  if (Math.abs(Number(sum) - total) > 0.01) return null;
+  const res = await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/melhoraco-infinitypay-create-link`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")}` },
+    body: JSON.stringify({ quoteId: lead.quote_id, redirectUrl: `https://melhoraco.vercel.app/sistema/pedido/${lead.quote_id}/sucesso` }),
+  });
+  const out = await res.json().catch(() => ({}));
+  if (!res.ok || !out?.url) {
+    console.error("payment-link", res.status, out?.error);
+    return null;
+  }
+  return out.short_url || out.url;
+}
+
+/**
  * Cliente respondeu "pix" ou "cartão" depois do orçamento: manda o fechamento do roteiro.
  * Pix usa o total da mensagem de orçamento; cartão gera o link da InfinityPay só quando o
  * orçamento do sistema tem o mesmo total (senão fica com o atendente).
@@ -240,23 +263,14 @@ async function autoPrice(lead: any, phone: string, numero: string, quoteMsg: { a
 async function autoClosing(lead: any, phone: string, method: "pix" | "cartao", quoteBody: string) {
   const total = brlToNumber(quoteValues(quoteBody).total);
   if (!total) return;
-  let body: string | null = null;
+  const link = await paymentLinkFor(lead, total);
+  let body: string;
   if (method === "pix") {
-    body = pixClosingMessage(total);
+    // Pix pelo link (taxa zero e confirmação automática); sem link, a chave do celular.
+    body = link ? pixLinkClosingMessage(total, link) : pixClosingMessage(total);
   } else {
-    if (!lead.quote_id) return;
-    const [{ sum }] = await sql`
-      select coalesce(sum(coalesce(quantity, 1) * coalesce(unit_price, 0)), 0)::float as sum
-      from melhoraco.quote_items where quote_id = ${lead.quote_id}`;
-    if (Math.abs(Number(sum) - total) > 0.01) return;
-    const res = await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/melhoraco-infinitypay-create-link`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")}` },
-      body: JSON.stringify({ quoteId: lead.quote_id, redirectUrl: `https://melhoraco.vercel.app/sistema/pedido/${lead.quote_id}/sucesso` }),
-    });
-    const out = await res.json().catch(() => ({}));
-    if (!res.ok || !out?.url) return console.error("card-link", res.status, out?.error);
-    body = cardClosingMessage(total, out.short_url || out.url);
+    if (!link) return;
+    body = cardClosingMessage(total, link);
   }
   await new Promise((r) => setTimeout(r, 3000));
   const sent = await sendEvolutionText(sql, phone, body, { automation: `closing_${method}` });

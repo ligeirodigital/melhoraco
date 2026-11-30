@@ -340,6 +340,11 @@ export function pixClosingMessage(total: number): string {
   return `Fechado! 🙌\nTotal: *${brlShort(total)}*\nChave Pix (celular): ${PIX_KEY}\n\nMe manda:\n1️⃣ O comprovante\n2️⃣ Endereço completo com ponto de referência\n\nAssim que cair, já separo o seu 🚚`;
 }
 
+/** Fechamento por Pix pelo link de pagamento: Pix sem taxa na InfinitePay e confirmação automática. */
+export function pixLinkClosingMessage(total: number, link: string): string {
+  return `Fechado! 🙌\nTotal: *${brlShort(total)}* no Pix.\nPague por aqui, o Pix sai na hora e a confirmação chega automática: ${link}\n\nEnquanto isso, me passa o endereço completo com ponto de referência?`;
+}
+
 /** Fechamento por cartão com o link de pagamento (seção 3 do roteiro /interno). */
 export function cardClosingMessage(total: number, link: string): string {
   return `Fechado! 🙌\nTotal: *${brlShort(total)}*, em até 3x de ${brlShort(total / 3)} sem juros.\nLink de pagamento: ${link}\n\nEnquanto isso, me passa o endereço completo com ponto de referência?`;
