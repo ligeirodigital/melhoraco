@@ -1787,6 +1787,13 @@ export type Database = {
       }
       whatsapp_automation: {
         Row: {
+          closing_upsell_text: string
+          postsale_enabled: boolean
+          postsale_text: string
+          review_url: string | null
+          pay_reminder_enabled: boolean
+          pay_reminder_text: string
+          monthly_goal: number
           audio_reply_enabled: boolean
           audio_reply_text: string
           closing_enabled: boolean
@@ -1821,6 +1828,13 @@ export type Database = {
           updated_by: string | null
         }
         Insert: {
+          closing_upsell_text?: string
+          postsale_enabled?: boolean
+          postsale_text?: string
+          review_url?: string | null
+          pay_reminder_enabled?: boolean
+          pay_reminder_text?: string
+          monthly_goal?: number
           audio_reply_enabled?: boolean
           audio_reply_text?: string
           closing_enabled?: boolean
@@ -1855,6 +1869,13 @@ export type Database = {
           updated_by?: string | null
         }
         Update: {
+          closing_upsell_text?: string
+          postsale_enabled?: boolean
+          postsale_text?: string
+          review_url?: string | null
+          pay_reminder_enabled?: boolean
+          pay_reminder_text?: string
+          monthly_goal?: number
           audio_reply_enabled?: boolean
           audio_reply_text?: string
           closing_enabled?: boolean
@@ -2046,6 +2067,8 @@ export type Database = {
       }
       create_public_order: { Args: { payload: Json }; Returns: Json }
       public_pay_link: { Args: { p_code: string }; Returns: Json }
+      pay_link_opened: { Args: { p_code: string }; Returns: undefined }
+      sales_goal_summary: { Args: Record<PropertyKey, never>; Returns: Json }
       get_default_pipeline_stage: { Args: never; Returns: string }
       get_dre_metrics: {
         Args: { p_end_date: string; p_start_date: string; p_user_id: string }
