@@ -3,6 +3,7 @@ import { useSearchParams } from "react-router-dom";
 import { MainLayout } from "@/components/MainLayout";
 import { Dashboard } from "@/components/Dashboard";
 import { SalesGoalCard } from "@/components/SalesGoalCard";
+import { SalesFunnelCard } from "@/components/SalesFunnelCard";
 import { DRE } from "@/components/DRE";
 import { FinanceCalendarView } from "@/pages/FinanceCalendarPage";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -32,7 +33,7 @@ const DashboardPage = () => {
             <TabsTrigger value="calendario" className="min-h-[44px] px-5 rounded-xl font-black text-sm">Calendário</TabsTrigger>
           </TabsList>
         </div>
-        <TabsContent value="geral" className="mt-0 space-y-6"><SalesGoalCard /><Dashboard /></TabsContent>
+        <TabsContent value="geral" className="mt-0 space-y-6"><SalesGoalCard /><SalesFunnelCard /><Dashboard /></TabsContent>
         <TabsContent value="financeiro" className="mt-0"><DRE /></TabsContent>
         <TabsContent value="calendario" className="mt-0">
           <FinanceCalendarView />

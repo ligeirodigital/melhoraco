@@ -9,6 +9,8 @@ import { toast } from "sonner";
 import { MainLayout } from "@/components/MainLayout";
 import { ActionList } from "@/components/whatsapp/ActionList";
 import { AutomationSettings } from "@/components/whatsapp/AutomationSettings";
+import { CustomerPhotos } from "@/components/whatsapp/CustomerPhotos";
+import { ConnectionPanel, useWhatsappConnection } from "@/components/whatsapp/ConnectionPanel";
 import { QuotePanel } from "@/components/whatsapp/QuotePanel";
 import { RobotDashboard } from "@/components/whatsapp/RobotDashboard";
 import { Button } from "@/components/ui/button";
@@ -359,7 +361,7 @@ export default function WhatsAppPage() {
   const [searchParams] = useSearchParams();
   // Vindo do CRM (?phone=55...): abre direto a conversa do cliente.
   const [selected, setSelected] = useState<string | null>(() => searchParams.get("phone"));
-  const [tab, setTab] = useState<"conversas" | "hoje" | "resultados" | "automacao">("conversas");
+  const [tab, setTab] = useState<"conversas" | "hoje" | "resultados" | "fotos" | "automacao" | "conexao">("conversas");
   const [filter, setFilter] = useState<InboxFilter>(() => (searchParams.get("phone") ? "todas" : "nao_respondidas"));
   const [search, setSearch] = useState("");
 
@@ -470,6 +472,9 @@ export default function WhatsAppPage() {
   // Não-admin não enxerga app_secrets; o servidor confirma a configuração na hora de enviar.
   const canSend = providerName === "evolution" ? true : isAdmin ? !!config.data?.hasToken : true;
 
+  const connection = useWhatsappConnection(isAdmin && providerName === "evolution");
+  const disconnected = !!connection.data && connection.data.state !== "open" && connection.data.state !== "unknown";
+
   const showList = !isMobile || !current;
   const showThread = !!current && (!isMobile || !!selected);
 
@@ -490,12 +495,14 @@ export default function WhatsAppPage() {
 
         {isAdmin && providerName === "cloud" && config.data && !config.data.hasToken && <ConnectCard onSaved={() => config.refetch()} />}
 
-        <nav className="flex gap-1 rounded-2xl bg-slate-100 p-1 w-fit" aria-label="Seções do WhatsApp">
+        <nav className="flex gap-1 rounded-2xl bg-slate-100 p-1 w-fit max-w-full overflow-x-auto" aria-label="Seções do WhatsApp">
           {([
             ["conversas", "Conversas"],
             ["hoje", "Hoje"],
             ["resultados", "Resultados"],
+            ["fotos", "Fotos"],
             ["automacao", "Automação"],
+            ...(isAdmin && providerName === "evolution" ? [["conexao", "Conexão"] as const] : []),
           ] as const).map(([id, label]) => (
             <button
               key={id}
@@ -505,6 +512,7 @@ export default function WhatsAppPage() {
             >
               {label}
               {id === "hoje" && waiting ? <span className="ml-1.5 text-emerald-600">{waiting}</span> : null}
+              {id === "conexao" && disconnected ? <span className="ml-1.5 inline-block w-2 h-2 rounded-full bg-red-500 align-middle" /> : null}
             </button>
           ))}
         </nav>
@@ -517,6 +525,22 @@ export default function WhatsAppPage() {
         {tab === "resultados" && (
           <div className="flex-1 min-h-[60vh] rounded-3xl border bg-slate-50/60 overflow-hidden">
             <RobotDashboard />
+          </div>
+        )}
+        {tab === "fotos" && (
+          <div className="flex-1 min-h-[60vh] rounded-3xl border bg-slate-50/60 overflow-auto">
+            <CustomerPhotos />
+          </div>
+        )}
+        {disconnected && tab !== "conexao" && (
+          <button type="button" onClick={() => setTab("conexao")}
+            className="w-full text-left rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-bold text-red-700">
+            ⚠️ O WhatsApp da loja está desconectado: o robô e as mensagens estão parados. Toque aqui para reconectar.
+          </button>
+        )}
+        {tab === "conexao" && (
+          <div className="flex-1 min-h-[60vh] rounded-3xl border bg-slate-50/60 overflow-auto">
+            <ConnectionPanel />
           </div>
         )}
         {tab === "automacao" && (
