@@ -518,12 +518,12 @@ export default function WhatsAppPage() {
         </nav>
 
         {tab === "hoje" && (
-          <div className="flex-1 min-h-[60vh] rounded-3xl border bg-slate-50/60 overflow-hidden">
+          <div className="flex-1 min-h-[60vh] rounded-3xl border bg-slate-50/60 overflow-y-auto overscroll-contain">
             <ActionList onOpenConversation={(phone) => { setSelected(phone); setTab("conversas"); }} />
           </div>
         )}
         {tab === "resultados" && (
-          <div className="flex-1 min-h-[60vh] rounded-3xl border bg-slate-50/60 overflow-hidden">
+          <div className="flex-1 min-h-[60vh] rounded-3xl border bg-slate-50/60 overflow-y-auto overscroll-contain">
             <RobotDashboard />
           </div>
         )}
@@ -544,7 +544,7 @@ export default function WhatsAppPage() {
           </div>
         )}
         {tab === "automacao" && (
-          <div className="flex-1 min-h-[60vh] rounded-3xl border bg-slate-50/60 overflow-hidden">
+          <div className="flex-1 min-h-[60vh] rounded-3xl border bg-slate-50/60 overflow-y-auto overscroll-contain">
             <AutomationSettings />
           </div>
         )}
