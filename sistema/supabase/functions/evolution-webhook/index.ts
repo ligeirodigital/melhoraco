@@ -105,7 +105,7 @@ async function handleReferral(lead: any, phone: string, code: string, settings: 
  * Cliente que recebeu o pós-venda ou a reativação mandou foto: guarda (pasta privada) para usar nos
  * anúncios e agradece uma vez.
  */
-async function saveCustomerPhoto(phone: string, waId: string, caption: string | null) {
+async function saveCustomerPhoto(phone: string, waId: string, caption: string | null, waMessage: { key: unknown; message: unknown }) {
   if (phone.startsWith("lid:")) return;
   const key = phone.slice(-8);
   const [ctx] = await sql`
@@ -121,7 +121,7 @@ async function saveCustomerPhoto(phone: string, waId: string, caption: string | 
   const media = await fetch(`${base.replace(/\/+$/, "")}/chat/getBase64FromMediaMessage/${encodeURIComponent(instance)}`, {
     method: "POST",
     headers: { apikey: apiKey, "Content-Type": "application/json" },
-    body: JSON.stringify({ message: { key: { id: waId } }, convertToMp4: false }),
+    body: JSON.stringify({ message: { key: waMessage.key, message: waMessage.message }, convertToMp4: false }),
   });
   const m = await media.json().catch(() => ({}));
   if (!media.ok || !m?.base64) return console.error("photo-download", media.status, m?.message);
@@ -542,7 +542,7 @@ Deno.serve(async (req) => {
             let body = text;
             if (type === "audio") {
               // Transcreve o áudio (Groq) e trata como mensagem escrita; sem transcrição, segue como áudio.
-              const transcript = await transcribeWhatsAppAudio(sql, d.key.id, d.message?.audioMessage?.seconds);
+              const transcript = await transcribeWhatsAppAudio(sql, { key: d.key, message: d.message }, d.message?.audioMessage?.seconds);
               if (transcript) {
                 kind = "text";
                 body = transcript;
@@ -552,7 +552,7 @@ Deno.serve(async (req) => {
                   where wa_message_id = ${d.key.id}`;
               }
             }
-            if (type === "image") await saveCustomerPhoto(phone, d.key.id, d.message?.imageMessage?.caption ?? null).catch((e) => console.error("photo", e));
+            if (type === "image") await saveCustomerPhoto(phone, d.key.id, d.message?.imageMessage?.caption ?? null, { key: d.key, message: d.message }).catch((e) => console.error("photo", e));
             await handleInbound(phone, d.pushName ?? null, body, d, d.key.id, kind);
           })().catch((e) => console.error("automation", e));
           if (typeof EdgeRuntime !== "undefined") EdgeRuntime.waitUntil(job); else await job;

@@ -13,8 +13,12 @@ function base64ToBytes(b64: string): Uint8Array {
   return out;
 }
 
-/** Texto do áudio, ou null se não houver chave, o áudio for longo demais ou algo falhar. */
-export async function transcribeWhatsAppAudio(sql: any, waMessageId: string, seconds?: number | null): Promise<string | null> {
+/**
+ * Texto do áudio, ou null se não houver chave, o áudio for longo demais ou algo falhar.
+ * `waMessage` é a mensagem como veio no webhook ({ key, message }). A Evolution não guarda as mensagens
+ * (DATABASE_SAVE_DATA_NEW_MESSAGE desligado), então só o id não basta: ela responde "Message not found".
+ */
+export async function transcribeWhatsAppAudio(sql: any, waMessage: { key: unknown; message: unknown }, seconds?: number | null): Promise<string | null> {
   const groqKey = await appSecret(sql, "groq_api_key");
   if (!groqKey) return null;
   if (seconds && seconds > 180) return null; // áudio de mais de 3 min: atendente escuta
@@ -28,7 +32,7 @@ export async function transcribeWhatsAppAudio(sql: any, waMessageId: string, sec
     const media = await fetch(`${base.replace(/\/+$/, "")}/chat/getBase64FromMediaMessage/${encodeURIComponent(instance)}`, {
       method: "POST",
       headers: { apikey: apiKey, "Content-Type": "application/json" },
-      body: JSON.stringify({ message: { key: { id: waMessageId } }, convertToMp4: false }),
+      body: JSON.stringify({ message: { key: waMessage.key, message: waMessage.message }, convertToMp4: false }),
     });
     const m = await media.json().catch(() => ({}));
     if (!media.ok || !m?.base64) {
