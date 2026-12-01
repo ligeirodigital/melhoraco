@@ -17,6 +17,17 @@ interface CreateLinkBody {
 }
 
 
+/**
+ * Celular no formato que a InfinitePay aceita (DDD + 9 dígitos, sem +55). Cadastros antigos vêm sem o 9
+ * na frente ("(85) 8734-6697"): o celular ganha o 9. Fixo ou número estranho → undefined (vai sem telefone).
+ */
+function checkoutPhone(raw: unknown): string | undefined {
+  let d = String(raw ?? "").replace(/\D/g, "");
+  if (d.length >= 12 && d.startsWith("55")) d = d.slice(2);
+  if (d.length === 10 && /[6-9]/.test(d[2])) d = `${d.slice(0, 2)}9${d.slice(2)}`;
+  return d.length === 11 && d[2] === "9" ? d : undefined;
+}
+
 // Endereço base do sistema (ex.: https://melhoraco.vercel.app/sistema).
 // Usa o redirectUrl enviado pelo site, cortando o trecho /pedido/... se houver.
 function appBase(redirectUrl?: string): string {
@@ -166,21 +177,23 @@ serve(async (req) => {
       webhook_url: webhookUrl,
       items: [{ quantity: 1, price: priceInCents, description: description }],
     };
-    if (clientName || client.phone) {
-      payload.customer = {
-        name: clientName,
-        phone_number: client.phone
-          ? String(client.phone).replace(/\D/g, "")
-          : undefined,
-      };
-    }
+    payload.customer = { name: clientName, phone_number: checkoutPhone(client.phone) };
 
-    const apiRes = await fetch("https://api.checkout.infinitepay.io/links", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    const apiBody = await apiRes.json().catch(() => ({}));
+    const callLinks = async () => {
+      const res = await fetch("https://api.checkout.infinitepay.io/links", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      return { res, body: await res.json().catch(() => ({})) };
+    };
+    let { res: apiRes, body: apiBody } = await callLinks();
+    // Dado do cliente recusado (telefone/nome): o link sai sem eles; o cliente preenche no checkout.
+    if (apiRes.status === 422 && apiBody?.errors?.customer) {
+      console.warn("infinitypay /links: customer recusado, tentando sem", JSON.stringify(apiBody.errors.customer));
+      delete payload.customer;
+      ({ res: apiRes, body: apiBody } = await callLinks());
+    }
     if (!apiRes.ok) {
       console.error("infinitypay /links error:", apiRes.status, apiBody);
       return jsonResponse(
