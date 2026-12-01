@@ -1,4 +1,7 @@
 export interface PayLink {
+  quote_id?: string;
+  /** O checkout guardado não bate com o total atual do orçamento: a página gera um novo. */
+  needs_link?: boolean;
   first_name: string | null;
   paid: boolean;
   amount: number | null;

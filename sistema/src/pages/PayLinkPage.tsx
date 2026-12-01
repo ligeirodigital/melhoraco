@@ -1,10 +1,11 @@
 // Link curto de pagamento enviado no WhatsApp (/pagar/<código>): mostra o resumo do pedido e leva ao
 // checkout da InfinitePay, onde o cliente escolhe Pix ou cartão. A confirmação chega pelo webhook.
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useParams } from "react-router-dom";
 import { CheckCircle2, CreditCard, Loader2, MessageCircle, QrCode } from "lucide-react";
-import { supabase } from "@/integrations/supabase/client";
+import { FN_PREFIX, supabase } from "@/integrations/supabase/client";
+import { appUrl } from "@/lib/appUrl";
 import { summarizeItems, type PayLink } from "@/lib/payLink";
 
 const WHATSAPP = "https://wa.me/5585992753337";
@@ -23,6 +24,22 @@ export default function PayLinkPage() {
   });
   const data = link.data;
 
+  // Orçamento mudou depois que o link foi gerado: cria um checkout novo com o valor atual (uma vez).
+  const regenerated = useRef(false);
+  const needsLink = !!data?.needs_link && !!data.quote_id;
+  useEffect(() => {
+    if (!needsLink || regenerated.current || !data?.quote_id) return;
+    regenerated.current = true;
+    supabase.functions
+      .invoke(`${FN_PREFIX}infinitypay-create-link`, {
+        body: { quoteId: data.quote_id, redirectUrl: `${appUrl()}/pedido/${data.quote_id}/sucesso` },
+      })
+      .then(({ error }) => {
+        if (error) console.warn("pay-link regenerate", error.message);
+        link.refetch();
+      });
+  }, [needsLink, data?.quote_id, link]);
+
   // Avisa que o cliente abriu o link (se não pagar em 2h, o robô manda um lembrete).
   const shouldMark = !!data && !data.paid && !!data.checkout_url;
   useEffect(() => {
@@ -40,7 +57,7 @@ export default function PayLinkPage() {
           <div className="text-xs text-muted-foreground">Números de casa em inox</div>
         </div>
 
-        {link.isLoading ? (
+        {link.isLoading || (needsLink && !data?.checkout_url) ? (
           <div className="flex justify-center py-10"><Loader2 className="w-6 h-6 animate-spin text-slate-400" /></div>
         ) : !data ? (
           <Unavailable text="Não encontramos esse link de pagamento." />
