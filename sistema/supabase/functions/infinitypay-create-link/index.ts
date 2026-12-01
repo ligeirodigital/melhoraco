@@ -205,6 +205,15 @@ serve(async (req) => {
       );
     }
 
+    // Checkout anterior do mesmo tipo (total ou sinal) deixa de valer: o novo tem o valor atual.
+    await supabase
+      .from("payment_transactions")
+      .update({ status: "replaced" })
+      .eq("quote_id", quoteId)
+      .eq("provider", "infinitypay")
+      .eq("status", "pending")
+      .eq("order_nsu", linkNsu);
+
     await supabase.from("payment_transactions").insert({
       user_id: quote.user_id,
       quote_id: quoteId,
