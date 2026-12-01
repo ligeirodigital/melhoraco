@@ -158,6 +158,9 @@ export function AutomationSettings() {
         <Toggle label="Lembrete do link" hint="Abriu o link de pagamento e não pagou em 2h: manda um lembrete (uma vez)." checked={form.pay_reminder_enabled} onChange={(v) => set("pay_reminder_enabled", v)} disabled={ro} />
         <Toggle label="Pedido do site no WhatsApp" hint="5 min depois de um pedido pelo site, o robô chama no WhatsApp com o link de pagamento e segue o roteiro." checked={form.site_followup_enabled} onChange={(v) => set("site_followup_enabled", v)} disabled={ro} />
         <Toggle label="Aviso de cliente esperando" hint={`Notificação no celular quando alguém espera resposta há ${form.waiting_alert_minutes} min (seg–sáb 8h–19h).`} checked={form.waiting_alert_enabled} onChange={(v) => set("waiting_alert_enabled", v)} disabled={ro} />
+        <Toggle label="IA para dúvidas" hint="Pergunta fora do roteiro: a IA responde só com o que está em “O que a IA sabe” e só quando tem certeza (até 3 por contato/dia)." checked={form.ai_reply_enabled} onChange={(v) => set("ai_reply_enabled", v)} disabled={ro} />
+        <Toggle label="Sinal de 50%" hint="Quem quer pagar na entrega recebe a opção de garantir com 50% pelo link; o pedido vai para “Vai pagar na entrega” quando cair." checked={form.deposit_enabled} onChange={(v) => set("deposit_enabled", v)} disabled={ro} />
+        <Toggle label="Avisos do pedido" hint="Manda mensagem quando o pedido é pago, entra em produção e é entregue." checked={form.status_notify_enabled} onChange={(v) => set("status_notify_enabled", v)} disabled={ro} />
         <Toggle label="Follow-up automático" hint="Manda as mensagens 2 e 4 do roteiro quando o cliente some." checked={form.followup_enabled} onChange={(v) => set("followup_enabled", v)} disabled={ro} />
       </div>
 
@@ -257,6 +260,20 @@ export function AutomationSettings() {
         <Message label="Resposta ao código de indicação" hint="{cupom} e {total} (já com 10% de desconto)." value={form.referral_reply_text} onChange={(v) => set("referral_reply_text", v)} disabled={ro} />
         <Message label="Reativação de clientes antigos (vai pela fila da recuperação)" hint="{nome}, {cupom} (código de indicação do cliente) e {avaliacao_frase}." value={form.reactivation_text} onChange={(v) => set("reactivation_text", v)} disabled={ro} />
         <Message label="Agradecimento pela foto" value={form.photo_thanks_text} onChange={(v) => set("photo_thanks_text", v)} disabled={ro} />
+      </section>
+
+      <section className="space-y-4">
+        <h3 className="font-black">IA, tamanhos maiores e sinal</h3>
+        <Message label="O que a IA sabe" hint="Só fatos verdadeiros da loja (prazo, entrega, material, garantia…). A IA não responde nada que não esteja aqui." value={form.ai_knowledge} onChange={(v) => set("ai_knowledge", v)} disabled={ro} />
+        <Message label="Orçamento de 20/30 cm" hint="Quando o cliente manda o número com o tamanho (ex.: “245 20cm”). {numero}, {digitos}, {tamanho}, {total} e {parcela}. Mantenha “Seu orçamento Melhoraço” e “por *{total}*”." value={form.size_quote_text} onChange={(v) => set("size_quote_text", v)} disabled={ro} />
+        <Message label="Oferta de sinal (vai junto da resposta de pagar na entrega)" hint="{sinal}, {restante} e {link} (link de 50%)." value={form.deposit_text} onChange={(v) => set("deposit_text", v)} disabled={ro} />
+      </section>
+
+      <section className="space-y-4">
+        <h3 className="font-black">Avisos do pedido</h3>
+        <Message label="Pagamento confirmado" hint="Use {nome}." value={form.status_paid_text} onChange={(v) => set("status_paid_text", v)} disabled={ro} />
+        <Message label="Em produção" value={form.status_production_text} onChange={(v) => set("status_production_text", v)} disabled={ro} />
+        <Message label="Entregue" value={form.status_delivered_text} onChange={(v) => set("status_delivered_text", v)} disabled={ro} />
       </section>
 
       <section className="space-y-2">

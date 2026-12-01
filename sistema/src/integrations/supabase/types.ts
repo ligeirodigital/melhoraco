@@ -1827,6 +1827,15 @@ export type Database = {
           reactivation_text: string
           referral_reply_text: string
           photo_thanks_text: string
+          ai_reply_enabled: boolean
+          ai_knowledge: string
+          size_quote_text: string
+          status_notify_enabled: boolean
+          status_paid_text: string
+          status_production_text: string
+          status_delivered_text: string
+          deposit_enabled: boolean
+          deposit_text: string
           closing_upsell_text: string
           postsale_enabled: boolean
           postsale_text: string
@@ -1875,6 +1884,15 @@ export type Database = {
           reactivation_text?: string
           referral_reply_text?: string
           photo_thanks_text?: string
+          ai_reply_enabled?: boolean
+          ai_knowledge?: string
+          size_quote_text?: string
+          status_notify_enabled?: boolean
+          status_paid_text?: string
+          status_production_text?: string
+          status_delivered_text?: string
+          deposit_enabled?: boolean
+          deposit_text?: string
           closing_upsell_text?: string
           postsale_enabled?: boolean
           postsale_text?: string
@@ -1923,6 +1941,15 @@ export type Database = {
           reactivation_text?: string
           referral_reply_text?: string
           photo_thanks_text?: string
+          ai_reply_enabled?: boolean
+          ai_knowledge?: string
+          size_quote_text?: string
+          status_notify_enabled?: boolean
+          status_paid_text?: string
+          status_production_text?: string
+          status_delivered_text?: string
+          deposit_enabled?: boolean
+          deposit_text?: string
           closing_upsell_text?: string
           postsale_enabled?: boolean
           postsale_text?: string
@@ -2123,6 +2150,7 @@ export type Database = {
       public_pay_link: { Args: { p_code: string }; Returns: Json }
       pay_link_opened: { Args: { p_code: string }; Returns: undefined }
       sales_goal_summary: { Args: Record<PropertyKey, never>; Returns: Json }
+      sales_funnel: { Args: { p_days?: number }; Returns: Json }
       get_default_pipeline_stage: { Args: never; Returns: string }
       get_dre_metrics: {
         Args: { p_end_date: string; p_start_date: string; p_user_id: string }
