@@ -4,7 +4,8 @@
 // withdrawal_decided (pedido pago/recusado -> investidor que pediu),
 // unpaid_quote (orçamento do site sem pagamento há 2h -> administradores e equipe, com o
 // WhatsApp do cliente já com a mensagem e o link do orçamento),
-// daily_summary (fim do dia, pelo pg_cron: meta do mês e números de hoje -> administradores).
+// daily_summary (fim do dia, pelo pg_cron: meta do mês e números de hoje -> administradores),
+// waiting_customers (cliente esperando resposta no WhatsApp há N min -> administradores e equipe).
 import webpush from "npm:web-push@3.6.7";
 import { createClient } from "npm:@supabase/supabase-js@2.57.4";
 
@@ -113,6 +114,19 @@ Deno.serve(async (req) => {
         (missing ? ` Ritmo: ${brl(missing / days)}/dia.` : ""),
       url: "/sistema/crm",
       tag: `daily-${new Date().toISOString().slice(0, 10)}`,
+    };
+  } else if (kind === "waiting_customers") {
+    const count = Number(body.count) || 0;
+    if (!count) return json({ ok: true, sent: 0 });
+    const names = (Array.isArray(body.names) ? body.names : []).map(String).filter(Boolean);
+    const { data: team } = await db.from("user_roles").select("user_id").in("role", ["admin", "staff"]);
+    userIds = [...new Set((team ?? []).map((a: { user_id: string }) => a.user_id))];
+    const who = names.length ? names.join(", ") + (count > names.length ? ` e mais ${count - names.length}` : "") : `${count} clientes`;
+    message = {
+      title: count === 1 ? `${who} está esperando resposta` : `${count} clientes esperando resposta`,
+      body: `${count === 1 ? "Mandou mensagem" : `${who} mandaram mensagem`} há mais de ${Number(body.minutes) || 10} min no WhatsApp. Toque para responder.`,
+      url: body.phone ? `/sistema/whatsapp?phone=${encodeURIComponent(String(body.phone))}` : "/sistema/whatsapp",
+      tag: "waiting-customers",
     };
   } else {
     return json({ ok: false, reason: "invalid_kind" }, 400);

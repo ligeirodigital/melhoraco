@@ -37,6 +37,22 @@ export interface AutomationSettings {
   pay_reminder_enabled: boolean;
   pay_reminder_text: string;
   monthly_goal: number;
+  site_followup_enabled: boolean;
+  site_followup_text: string;
+  waiting_alert_enabled: boolean;
+  waiting_alert_minutes: number;
+  reactivation_text: string;
+  referral_reply_text: string;
+  photo_thanks_text: string;
+  ai_reply_enabled: boolean;
+  ai_knowledge: string;
+  size_quote_text: string;
+  status_notify_enabled: boolean;
+  status_paid_text: string;
+  status_production_text: string;
+  status_delivered_text: string;
+  deposit_enabled: boolean;
+  deposit_text: string;
 }
 
 /** Marca da mensagem de orçamento copiada da página /interno. */
@@ -180,7 +196,9 @@ export function quoteValues(body: string | null | undefined): Record<string, str
   const text = body ?? "";
   const pick = (re: RegExp) => text.match(re)?.[1];
   const out: Record<string, string> = {};
-  const total = pick(/por \*?R\$\s?([\d.,]+)\*?/i);
+  // Último "por R$…" da mensagem: com código de indicação, a linha do desconto vem depois.
+  const totals = [...text.matchAll(/por \*?R\$\s?([\d.,]+)\*?/gi)];
+  const total = totals.length ? totals[totals.length - 1][1] : undefined;
   const economia = pick(/economiza R\$\s?([\d.,]+)/i);
   const parcela = pick(/\dx de R\$\s?([\d.,]+)/i);
   if (total) out.total = `R$${total}`;
@@ -318,6 +336,33 @@ export function renderPostsale(template: string, name: string, coupon: string | 
   return fillTemplate(template, firstName(name))
     .replace(/\{avaliacao_frase\}/g, () => (review ? `\n\nE se puder deixar uma avaliação no Google, ajuda demais a gente ⭐ ${review}` : ""))
     .replace(/\{cupom\}/g, () => coupon ?? "");
+}
+
+/** Possíveis códigos de indicação na mensagem ("MARIA42", "código joao37"): letras seguidas de 2 dígitos. */
+export function referralCandidates(text: string | null | undefined): string[] {
+  const t = strip(text ?? "");
+  if (!t || t.length > 120) return [];
+  return [...new Set([...t.matchAll(/(?:^|[^a-z0-9])([a-z]{2,10}\d{2})(?![a-z0-9])/g)].map((m) => m[1].toUpperCase()))];
+}
+
+/** Linha do desconto de indicação no fim do orçamento (o total com desconto vira o "por" usado no fechamento). */
+export function referralLine(code: string, discountedTotal: number): string {
+  return `🎁 Com o código *${code}* (10% off) fica por *${brlShort(discountedTotal)}*`;
+}
+
+/** Pedido feito no site: {nome}, {numero}, {total} e {link}. Sem link ou sem total, não manda. */
+export function renderSiteFollowup(template: string, name: string, numero: string | null, total: number | null, link: string | null): string | null {
+  if (!total || (/\{link\}/.test(template) && !link)) return null;
+  return fillTemplate(template, firstName(name))
+    .replace(/\{numero\}/g, () => numero || "o que você escolheu")
+    .replace(/\{total\}/g, () => brlShort(total))
+    .replace(/\{link\}/g, () => link ?? "");
+}
+
+/** Número pedido no site, das observações do orçamento ("Número(s) desejado(s): 60"). */
+export function desiredNumberFromNotes(notes: string | null | undefined): string | null {
+  const m = (notes ?? "").match(/N[uú]mero\(s\) desejado\(s\):\s*([^\n]+)/i);
+  return m ? m[1].trim().slice(0, 30) : null;
 }
 
 /** Fechamento com a oferta de instalação no fim (texto vazio = sem oferta). */

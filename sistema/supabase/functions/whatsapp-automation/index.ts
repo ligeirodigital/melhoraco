@@ -8,9 +8,12 @@
 // até o limite diário, segunda a sábado 9h–19h. A cobrança/recuperação leva o link curto de pagamento.
 // Na mesma janela: pós-venda (24h depois de entrar em "Pós venda": foto, avaliação e cupom de
 // indicação) e lembrete de quem abriu o link de pagamento há 2h e não pagou. Um de cada por rodada.
+// Também: chama no WhatsApp quem fez pedido pelo site (5 min depois, com o link de pagamento) e avisa no
+// celular da equipe quando um cliente espera resposta há mais de N minutos (seg–sáb 8h–19h).
 import postgres from "npm:postgres@3.4.4";
 import {
-  dueStep, fillTemplate, fillVars, firstName, isQuoteMessage, quoteValues, renderOutreach, renderPostsale, withinOutreachHours,
+  desiredNumberFromNotes, dueStep, fillTemplate, fillVars, firstName, isQuoteMessage, quoteValues, renderOutreach, renderPostsale,
+  renderSiteFollowup, withinOutreachHours,
   withinSendingHours, withoutPhotoLine,
   type AutomationSettings, type Sequence,
 } from "../_shared/whatsappAutomation.ts";
@@ -37,7 +40,10 @@ Deno.serve(async (req) => {
   const outreach = await sendOutreach(settings).catch((e) => ({ error: String(e) }));
   const postsale = await sendPostsale(settings).catch((e) => ({ error: String(e) }));
   const payReminder = await sendPayReminder(settings).catch((e) => ({ error: String(e) }));
-  Object.assign(outreach, { postsale, payReminder });
+  const siteFollowup = await sendSiteFollowup(settings).catch((e) => ({ error: String(e) }));
+  const waitingAlert = await sendWaitingAlert(settings).catch((e) => ({ error: String(e) }));
+  const statusUpdates = await sendStatusUpdates(settings).catch((e) => ({ error: String(e) }));
+  Object.assign(outreach, { postsale, payReminder, siteFollowup, waitingAlert, statusUpdates });
   if (!settings.followup_enabled) return json({ ok: true, skipped: "follow-up desligado", outreach });
   if (!withinSendingHours()) return json({ ok: true, skipped: "fora do horário", outreach });
 
@@ -124,7 +130,9 @@ async function sendOutreach(settings: AutomationSettings): Promise<Record<string
       order by o.priority desc, q.created_at desc
       limit 1`;
     if (!item) return { skipped: "fila vazia" };
-    const stillOpen = item.kind === "recuperacao"
+    const stillOpen = item.kind === "reativacao"
+      ? true
+      : item.kind === "recuperacao"
       ? item.quote_status === "pendente"
       : item.quote_status === "aprovado" && item.payment_status !== "paid" && !item.has_payment;
     const skip = !stillOpen ? "orçamento não está mais em aberto" : item.talking ? "já está conversando com a loja" : null;
@@ -132,9 +140,18 @@ async function sendOutreach(settings: AutomationSettings): Promise<Record<string
       await sql`update melhoraco.whatsapp_outreach set status = 'pulada', error = ${skip} where id = ${item.id}`;
       continue;
     }
-    const template = item.kind === "cobranca" ? settings.charge_text : settings.recovery_text;
-    const link = /\{link/.test(template) ? await createPayLink(item.quote_id) : null;
-    const text = renderOutreach(template, item.contact_name ?? "", item.total == null ? null : Number(item.total), link);
+    let text: string | null;
+    let template = item.kind === "cobranca" ? settings.charge_text : settings.recovery_text;
+    let link: string | null = null;
+    if (item.kind === "reativacao") {
+      // Cliente antigo: pede a foto e passa o código de indicação dele.
+      template = settings.reactivation_text;
+      const [{ code }] = await sql`select melhoraco.ensure_referral_code(${item.quote_id}) as code`;
+      text = renderPostsale(template, item.contact_name ?? "", code, settings.review_url);
+    } else {
+      link = /\{link/.test(template) ? await createPayLink(item.quote_id) : null;
+      text = renderOutreach(template, item.contact_name ?? "", item.total == null ? null : Number(item.total), link);
+    }
     if (!text) {
       const why = /\{link\}/.test(template) && !link ? "sem link de pagamento" : "sem valor para cobrar";
       await sql`update melhoraco.whatsapp_outreach set status = 'pulada', error = ${why} where id = ${item.id}`;
@@ -279,4 +296,83 @@ async function sendStatusUpdates(settings: AutomationSettings): Promise<Record<s
     await sleep(5000);
   }
   return { sent: sentCount };
+}
+
+/** Pedido feito no site (quiz/LP) sem conversa no WhatsApp: 5 min depois, o robô chama com o link de pagamento. */
+async function sendSiteFollowup(settings: AutomationSettings): Promise<Record<string, unknown>> {
+  if (!settings.site_followup_enabled) return { skipped: "desligado" };
+  if (!withinSendingHours()) return { skipped: "fora do horário" };
+  const candidates = await sql`
+    select q.id, q.client_id, q.notes, q.created_at, c.name, c.phone, melhoraco.quote_total(q.id) as total
+    from melhoraco.quotes q join melhoraco.clients c on c.id = q.client_id
+    where q.source = 'lp' and q.site_followup_at is null and q.status = 'pendente'
+      and q.payment_status is distinct from 'paid'
+      and q.created_at < now() - interval '5 minutes' and q.created_at > now() - interval '24 hours'
+    order by q.created_at limit 3`;
+  for (const q of candidates) {
+    const phone = waPhone(q.phone);
+    const [talked] = phone ? await sql`
+      select exists (select 1 from melhoraco.whatsapp_messages where right(contact_phone, 8) = ${phone.slice(-8)}
+        and sent_at > ${q.created_at}) as yes` : [{ yes: false }];
+    if (!phone || talked?.yes) {
+      // Sem telefone, ou o cliente já chamou no WhatsApp: fica com o atendimento normal.
+      await sql`update melhoraco.quotes set site_followup_at = now() where id = ${q.id}`;
+      continue;
+    }
+    const link = await createPayLink(q.id);
+    const text = renderSiteFollowup(settings.site_followup_text, q.name ?? "", desiredNumberFromNotes(q.notes), Number(q.total) || null, link);
+    if (!text) {
+      await sql`update melhoraco.quotes set site_followup_at = now() where id = ${q.id}`;
+      continue;
+    }
+    const sent = await sendEvolutionText(sql, phone, text, { automation: "site_followup", quote_id: q.id });
+    await sql`update melhoraco.quotes set site_followup_at = now() where id = ${q.id}`;
+    if (!sent.ok) return { failed: q.id, error: sent.error };
+    // Número como o WhatsApp devolve (muitos sem o 9 extra), para o robô reconhecer a resposta.
+    const [jid] = await sql`
+      select split_part(raw->'response'->'key'->>'remoteJid', '@', 1) as phone from melhoraco.whatsapp_messages
+      where wa_message_id = ${sent.waId}`;
+    const leadPhone = jid?.phone || phone;
+    await sql`
+      insert into melhoraco.whatsapp_leads (contact_phone, contact_name, first_text, from_ad, client_id, quote_id, auto_reply_at)
+      values (${leadPhone}, ${q.name}, '[pedido pelo site]', false, ${q.client_id}, ${q.id}, now())
+      on conflict (contact_phone) do nothing`;
+    return { sent: q.id };
+  }
+  return { skipped: "nada pendente" };
+}
+
+/** Cliente esperando resposta há mais de N minutos (seg–sáb 8h–19h): aviso no celular da equipe, uma vez por mensagem. */
+async function sendWaitingAlert(settings: AutomationSettings): Promise<Record<string, unknown>> {
+  if (!settings.waiting_alert_enabled) return { skipped: "desligado" };
+  if (!withinSendingHours() || new Date(Date.now() - 3 * 3_600_000).getUTCHours() >= 19) return { skipped: "fora do horário" };
+  const minutes = Math.max(5, Number(settings.waiting_alert_minutes) || 10);
+  const waiting = await sql`
+    with last as (
+      select distinct on (contact_phone) contact_phone, direction, sent_at, contact_name
+      from melhoraco.whatsapp_messages
+      where sent_at > now() - interval '3 hours' and contact_phone not like 'lid:%'
+      order by contact_phone, sent_at desc
+    )
+    select l.contact_phone, l.sent_at,
+      coalesce((select c.name from melhoraco.clients c
+                where right(regexp_replace(coalesce(c.phone, ''), '[^0-9]', '', 'g'), 8) = right(l.contact_phone, 8) limit 1),
+               (select m.contact_name from melhoraco.whatsapp_messages m where m.contact_phone = l.contact_phone
+                  and m.contact_name is not null order by m.sent_at desc limit 1)) as name
+    from last l
+    left join melhoraco.whatsapp_wait_alerts a on a.contact_phone = l.contact_phone
+    where l.direction = 'in' and l.sent_at < now() - make_interval(mins => ${minutes}::int)
+      and (a.last_in_at is null or a.last_in_at < l.sent_at)
+    order by l.sent_at`;
+  if (!waiting.length) return { skipped: "ninguém esperando" };
+  const names = waiting.map((w: { name?: string | null }) => (w.name ?? "").trim().split(/\s+/)[0] || "cliente");
+  await sql`select melhoraco.notify_push('waiting_customers', ${sql.json({
+    count: waiting.length, minutes, names: names.slice(0, 3), phone: waiting[0].contact_phone,
+  })})`;
+  for (const w of waiting) {
+    await sql`
+      insert into melhoraco.whatsapp_wait_alerts (contact_phone, last_in_at, alerted_at) values (${w.contact_phone}, ${w.sent_at}, now())
+      on conflict (contact_phone) do update set last_in_at = excluded.last_in_at, alerted_at = now()`;
+  }
+  return { alerted: waiting.length };
 }
