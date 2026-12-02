@@ -2170,6 +2170,7 @@ export type Database = {
       sales_goal_summary: { Args: Record<PropertyKey, never>; Returns: Json }
       sales_funnel: { Args: { p_days?: number }; Returns: Json }
       order_profit: { Args: { p_month?: string }; Returns: Json }
+      production_close_old: { Args: { p_ids: string[] }; Returns: number }
       system_health: { Args: never; Returns: Json }
       get_default_pipeline_stage: { Args: never; Returns: string }
       get_dre_metrics: {
