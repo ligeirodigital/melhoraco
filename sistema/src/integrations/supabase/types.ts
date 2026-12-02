@@ -1818,6 +1818,18 @@ export type Database = {
         }
         Relationships: []
       }
+      ad_spend: {
+        Row: { month: string; channel: string; amount: number; updated_at: string }
+        Insert: { month: string; channel?: string; amount?: number; updated_at?: string }
+        Update: { month?: string; channel?: string; amount?: number; updated_at?: string }
+        Relationships: []
+      }
+      profit_settings: {
+        Row: { id: number; card_fee_1x: number; card_fee_2x: number; card_fee_3x: number; updated_at: string }
+        Insert: { id?: number; card_fee_1x?: number; card_fee_2x?: number; card_fee_3x?: number; updated_at?: string }
+        Update: { id?: number; card_fee_1x?: number; card_fee_2x?: number; card_fee_3x?: number; updated_at?: string }
+        Relationships: []
+      }
       whatsapp_automation: {
         Row: {
           site_followup_enabled: boolean
@@ -2151,6 +2163,7 @@ export type Database = {
       pay_link_opened: { Args: { p_code: string }; Returns: undefined }
       sales_goal_summary: { Args: Record<PropertyKey, never>; Returns: Json }
       sales_funnel: { Args: { p_days?: number }; Returns: Json }
+      order_profit: { Args: { p_month?: string }; Returns: Json }
       get_default_pipeline_stage: { Args: never; Returns: string }
       get_dre_metrics: {
         Args: { p_end_date: string; p_start_date: string; p_user_id: string }
