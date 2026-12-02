@@ -3,9 +3,9 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- payloads da Evolution API não têm tipos */
 import postgres from "npm:postgres@3.4.4";
 import {
-  adInfo, brlShort, brlToNumber, cardClosingMessage, detectPayChoice, digitItems, fillFaqAnswer, fillTemplate, firstName,
+  adInfo, brlShort, brlToNumber, cardClosingMessage, detectInstallChoice, detectPayChoice, detectSizeUpgrade, digitItems, INSTALL_FEE, fillFaqAnswer, fillTemplate, firstName,
   isStopRequest, matchesKeywords, matchFaq, parseHouseNumber, pixLinkClosingMessage, QUOTE_MARKER, quoteValues,
-  houseNumberInSentence, parseAiAnswer, parseSizedHouse, referralCandidates, referralLine, renderDeposit, renderHousesQuote, renderSizeQuote, withUpsell,
+  houseNumberInSentence, parseAiAnswer, parseSizedHouse, referralCandidates, referralLine, renderDeposit, renderHousesQuote, renderInstallQuote, renderSizeQuote, withUpsell,
   type AutomationSettings,
 } from "../_shared/whatsappAutomation.ts";
 import { appSecret, sendEvolutionMedia, sendEvolutionText } from "../_shared/evolutionSend.ts";
@@ -365,6 +365,25 @@ async function handleLeadMessage(lead: any, phone: string, type: string, text: s
     return;
   }
 
+  // Depois do orçamento do robô: cliente quer 20/30 cm ou com instalação → orçamento novo com o total certo.
+  if (settings.auto_price_enabled && quoteMsg?.automation === "auto_price" && !lead.closing_sent_at && lead.quote_id) {
+    const upgrade = detectSizeUpgrade(text);
+    if (upgrade) {
+      await upgradeSize(lead, phone, upgrade, settings);
+      return;
+    }
+  }
+  if (settings.auto_price_enabled && !lead.closing_sent_at && lead.quote_id && quoteMsg?.automation === "auto_price") {
+    const [last] = await sql`
+      select raw->>'automation' as automation from melhoraco.whatsapp_messages
+      where contact_phone = ${phone} and direction = 'out' order by sent_at desc limit 1`;
+    const offered = last?.automation === "faq_instalacao";
+    if (quoteMsg.automation === "auto_price" && detectInstallChoice(text, offered)) {
+      await chooseInstall(lead, phone, settings);
+      return;
+    }
+  }
+
   const pay = detectPayChoice(text);
   if (pay) {
     if (settings.closing_enabled && quoteMsg && !lead.closing_sent_at) await autoClosing(lead, phone, pay, quoteMsg.body, settings);
@@ -440,8 +459,12 @@ async function autoPrice(lead: any, phone: string, numero: string, quoteMsg: { a
   const unit = Number(product.price);
   const full = Number(product.compare_at_price ?? product.price);
   const next = [...houses, numero];
+  const [p20] = await sql`
+    select price from melhoraco.products
+    where coalesce(hidden, false) = false and name ilike '%20 cm%' and name not ilike '%face%'
+    order by sort_order nulls last limit 1`;
   await new Promise((r) => setTimeout(r, 4000)); // tempo de "calcular"
-  let body = renderHousesQuote(settings.price_quote_text, next, unit, full);
+  let body = renderHousesQuote(settings.price_quote_text, next, unit, full, p20?.price ? Number(p20.price) : null);
   const referralTotal = lead.referral_code ? Math.round(next.join("").length * unit * 90) / 100 : null;
   if (lead.referral_code && referralTotal) body += `\n\n${referralLine(lead.referral_code, referralTotal)}`;
   const sent = await sendEvolutionText(sql, phone, body, { automation: "auto_price", numero, houses: next });
@@ -478,6 +501,77 @@ async function sendFachadaPreview(phone: string, numero: string, size: number, s
   const caption = renderPreviewCaption(settings.preview_text, numero, size);
   const sent = await sendEvolutionMedia(sql, phone, url, caption, { automation: "preview", numero, size });
   if (!sent.ok) console.error("fachada-preview", sent.error);
+}
+
+/**
+ * Cliente pediu 20/30 cm depois do orçamento do robô: refaz os itens no tamanho novo e manda o orçamento
+ * novo (com a instalação somada, se ele já tinha escolhido). Mais de uma casa ou itens mexidos pelo
+ * atendente: fica com o atendente.
+ */
+async function upgradeSize(lead: any, phone: string, size: 20 | 30, settings: AutomationSettings) {
+  const houses: string[] = lead.houses ?? [];
+  if (houses.length !== 1) return;
+  const numero = houses[0];
+  const [product] = await sql`
+    select id, name, price from melhoraco.products
+    where coalesce(hidden, false) = false and name ilike ${`%${size} cm%`} and name not ilike '%face%'
+    order by sort_order nulls last limit 1`;
+  if (!product?.price) return;
+  const items = await sql`
+    select qi.product_id, p.name from melhoraco.quote_items qi left join melhoraco.products p on p.id = qi.product_id
+    where qi.quote_id = ${lead.quote_id}`;
+  if (items.some((i: any) => !/^Números de inox (15|20|30) cm$/.test(i.name ?? ""))) return; // atendente mexeu
+  if (items.length && items.every((i: any) => i.product_id === product.id)) return; // já está nesse tamanho
+  const unit = Number(product.price);
+  await sql.begin(async (tx: any) => {
+    await tx`delete from melhoraco.quote_items where quote_id = ${lead.quote_id}`;
+    for (const it of digitItems([numero], product.name)) {
+      await tx`
+        insert into melhoraco.quote_items (quote_id, product_id, product_name, quantity, unit_price)
+        values (${lead.quote_id}, ${product.id}, ${it.name}, ${it.quantity}, ${unit})`;
+    }
+    await tx`
+      update melhoraco.quotes set notes = coalesce(notes, '') || ${`\nCliente trocou para ${size}cm (orçamento automático)`}, updated_at = now()
+      where id = ${lead.quote_id}`;
+  });
+  if (lead.referral_code) await applyReferralDiscount(lead.quote_id, lead.referral_code);
+  const [q] = await sql`select coalesce(installation_fee, 0)::float as inst from melhoraco.quotes where id = ${lead.quote_id}`;
+  if (Number(q?.inst) > 0 || lead.referral_code) {
+    // Total com instalação ou desconto: manda o orçamento com o total do sistema, que é o que o link cobra.
+    await sendInstallOrTotalQuote(lead, phone, settings, `${size}cm`);
+    return;
+  }
+  await new Promise((r) => setTimeout(r, 3000));
+  const body = renderSizeQuote(settings.size_quote_text, numero, size, unit);
+  const sent = await sendEvolutionText(sql, phone, body, { automation: "auto_price", numero, size, upgrade: true });
+  if (!sent.ok) return console.error("size-upgrade", sent.error);
+  await sendFachadaPreview(phone, numero, size, settings);
+}
+
+/** Cliente escolheu a instalação: soma R$100 no pedido e manda o orçamento com o total novo. */
+async function chooseInstall(lead: any, phone: string, settings: AutomationSettings) {
+  const updated = await sql`
+    update melhoraco.quotes set installation_required = true, installation_fee = ${INSTALL_FEE},
+      notes = coalesce(notes, '') || ${"\nCliente escolheu instalação (R$100) pelo WhatsApp"}, updated_at = now()
+    where id = ${lead.quote_id} and coalesce(installation_fee, 0) = 0 and coalesce(payment_status, '') <> 'paid'
+    returning id`;
+  if (!updated.length) return; // já tinha instalação ou já pagou: atendente
+  await sendInstallOrTotalQuote(lead, phone, settings, null);
+}
+
+/** Orçamento com o total do sistema (itens + instalação − desconto), no padrão que o fechamento entende. */
+async function sendInstallOrTotalQuote(lead: any, phone: string, settings: AutomationSettings, size: string | null) {
+  const [{ total, inst }] = await sql`
+    select melhoraco.quote_total(${lead.quote_id})::float as total, coalesce(installation_fee, 0)::float as inst
+    from melhoraco.quotes where id = ${lead.quote_id}`;
+  if (!Number(total)) return;
+  await new Promise((r) => setTimeout(r, 3000));
+  const t = Number(total);
+  const body = Number(inst) > 0
+    ? renderInstallQuote(settings.install_quote_text, t)
+    : `Seu orçamento Melhoraço ✅\n\nCasa ${(lead.houses ?? []).join(", ")}${size ? ` · ${size} inox` : ""}\n\nTotal: por *${brlShort(t)}*\n💳 ou 3x de ${brlShort(t / 3)} sem juros no cartão\n\nPrefere Pix ou cartão?`;
+  const sent = await sendEvolutionText(sql, phone, body, { automation: "auto_price", installation: Number(inst) > 0, size });
+  if (!sent.ok) console.error("install-quote", sent.error);
 }
 
 /** Cota PAC e Sedex para o CEP do cliente; false quando é local, falta configuração ou a cotação falha (fica com o atendente). */

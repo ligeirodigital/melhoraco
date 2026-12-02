@@ -183,7 +183,8 @@ export function AutomationSettings() {
           Quando o lead responde só com o número da casa ("7630", "casa 245"), o robô calcula pelo preço do catálogo e manda esta mensagem.
           Pediu 20cm/30cm, mandou endereço ou fez pergunta: fica com você. Variáveis: {"{numero}"}, {"{digitos}"}, {"{de}"}, {"{total}"}, {"{economia}"}, {"{parcela}"}.
         </p>
-        <Message label="Mensagem do orçamento" value={form.price_quote_text} onChange={(v) => set("price_quote_text", v)} disabled={ro} />
+        <Message label="Mensagem do orçamento" hint="{numero}, {digitos}, {de}, {total}, {economia}, {parcela}, {total_20} (preço em 20cm) e {total_instalacao}. Se o cliente responder “20cm” ou “com instalação”, o robô refaz o orçamento e o pedido." value={form.price_quote_text} onChange={(v) => set("price_quote_text", v)} disabled={ro} />
+        <Message label="Orçamento com instalação" hint="Quando o cliente escolhe a instalação: {numeros}, {instalacao}, {total} e {parcela}. Mantenha “Seu orçamento Melhoraço” e “por *{total}*”." value={form.install_quote_text} onChange={(v) => set("install_quote_text", v)} disabled={ro} />
       </section>
 
       <section className="space-y-4">
@@ -269,7 +270,7 @@ export function AutomationSettings() {
       <section className="space-y-4">
         <h3 className="font-black">IA, tamanhos maiores e sinal</h3>
         <Message label="O que a IA sabe" hint="Só fatos verdadeiros da loja (prazo, entrega, material, garantia…). A IA não responde nada que não esteja aqui." value={form.ai_knowledge} onChange={(v) => set("ai_knowledge", v)} disabled={ro} />
-        <Message label="Orçamento de 20/30 cm" hint="Quando o cliente manda o número com o tamanho (ex.: “245 20cm”). {numero}, {digitos}, {tamanho}, {total} e {parcela}. Mantenha “Seu orçamento Melhoraço” e “por *{total}*”." value={form.size_quote_text} onChange={(v) => set("size_quote_text", v)} disabled={ro} />
+        <Message label="Orçamento de 20/30 cm" hint="Quando o cliente manda o número com o tamanho (ex.: “245 20cm”). {numero}, {digitos}, {tamanho}, {total}, {parcela} e {total_instalacao}. Mantenha “Seu orçamento Melhoraço” e “por *{total}*”." value={form.size_quote_text} onChange={(v) => set("size_quote_text", v)} disabled={ro} />
         <div className="grid sm:grid-cols-[1fr_160px] gap-3 items-start">
           <Message label="Legenda da prévia da fachada" hint="{numero} e {tamanho}. A foto é gerada na hora com o número do cliente." value={form.preview_text} onChange={(v) => set("preview_text", v)} disabled={ro} />
           <a href={fachadaExampleUrl} target="_blank" rel="noreferrer" className="block rounded-2xl overflow-hidden border" title="Exemplo da prévia">
