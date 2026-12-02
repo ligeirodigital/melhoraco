@@ -62,7 +62,9 @@ export async function deleteQuotePayment(id: string): Promise<void> {
  * Valor pago online (link da InfinityPay), que não vira lançamento em quote_payments.
  * Pedido marcado como pago conta o valor do pagamento (ou o total, se não houver).
  */
-export function onlinePaid(quote: { payment_status?: string | null; payment_amount?: number | string | null }, total: number): number {
+export type OnlinePayInfo = { payment_status?: string | null; payment_amount?: number | string | null; payment_date?: string | null };
+
+export function onlinePaid(quote: OnlinePayInfo, total: number): number {
   if (quote.payment_status !== "paid") return 0;
   return roundMoney(Number(quote.payment_amount) || total);
 }

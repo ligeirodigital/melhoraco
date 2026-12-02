@@ -10,7 +10,7 @@ import { computeQuoteTotals } from "@/lib/quoteCalculations";
 import type { FullQuote } from "@/lib/cloudStore";
 import {
   createQuotePayment, deleteQuotePayment, fetchQuotePayments, PAYMENT_KIND_LABEL, quotePaymentsKey,
-  onlinePaid, summarizePayments, type PaymentKind,
+  onlinePaid, summarizePayments, type OnlinePayInfo, type PaymentKind,
 } from "@/lib/quotePayments";
 import { Skeleton } from "@/components/ui/skeleton";
 
@@ -28,7 +28,7 @@ export function PaymentsCard({ quote }: { quote: FullQuote }) {
     staleTime: 30_000,
   });
   const payments = paymentsQuery.data || [];
-  const online = onlinePaid(quote as any, total);
+  const online = onlinePaid(quote as unknown as OnlinePayInfo, total);
   const summary = summarizePayments(payments, total, online);
 
   const [open, setOpen] = useState(false);
@@ -100,7 +100,7 @@ export function PaymentsCard({ quote }: { quote: FullQuote }) {
         ) : payments.length === 0 && online > 0 ? (
           <p className="text-sm text-muted-foreground">
             Pago online pela InfinityPay: <span className="font-bold text-slate-900">{formatCurrency(online)}</span>
-            {(quote as any).payment_date ? ` em ${fmtDay((quote as any).payment_date)}` : ""}.
+            {(quote as unknown as OnlinePayInfo).payment_date ? ` em ${fmtDay((quote as unknown as OnlinePayInfo).payment_date!)}` : ""}.
           </p>
         ) : payments.length === 0 ? (
           <p className="text-sm text-muted-foreground">Nenhum pagamento registrado ainda. Use “Registrar” para lançar sinal, parcelas ou saldo.</p>
