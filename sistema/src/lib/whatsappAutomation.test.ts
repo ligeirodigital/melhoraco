@@ -29,6 +29,7 @@ import {
   matchesKeywords,
   withinSendingHours,
   parseSizedHouse,
+  houseNumberInSentence,
   renderSizeQuote,
   renderDeposit,
   parseAiAnswer,
@@ -288,5 +289,28 @@ describe("indicação, pedido do site", () => {
     expect(m).toBe("Oi Ana! Número *60* por *R$118*: L");
     expect(renderSiteFollowup("{link}", "Ana", "60", 118, null)).toBeNull();
     expect(desiredNumberFromNotes("Número(s) desejado(s): 60\nTamanho: 15 cm")).toBe("60");
+  });
+});
+
+describe("houseNumberInSentence", () => {
+  it("acha o número da casa no meio da frase", () => {
+    expect(houseNumberInSentence("É 866, quanto é que fica? Com o custo do envio?")).toEqual({ numero: "866", size: 15 });
+    expect(houseNumberInSentence("quero pra casa 1302 quanto sai")).toEqual({ numero: "1302", size: 15 });
+    expect(houseNumberInSentence("Boa tarde, o número da minha casa é 45B")).toEqual({ numero: "45B", size: 15 });
+    expect(houseNumberInSentence("qual o valor do 245 em 20cm?")).toEqual({ numero: "245", size: 20 });
+    expect(houseNumberInSentence("230 de 30 centimetros quanto fica")).toEqual({ numero: "230", size: 30 });
+  });
+  it("ignora quantidade, preço, telefone, CEP, data e mais de um número", () => {
+    expect(houseNumberInSentence("quero 2 números")).toBeNull();
+    expect(houseNumberInSentence("faz por 100 reais?")).toBeNull();
+    expect(houseNumberInSentence("faz por R$100?")).toBeNull();
+    expect(houseNumberInSentence("meu cep é 60000-000")).toBeNull();
+    expect(houseNumberInSentence("me liga 85 99999-8888")).toBeNull();
+    expect(houseNumberInSentence("chega em 2 dias?")).toBeNull();
+    expect(houseNumberInSentence("pode ser às 14:30?")).toBeNull();
+    expect(houseNumberInSentence("casa 245 e 1302")).toBeNull();
+    expect(houseNumberInSentence("parcela em 3x?")).toBeNull();
+    expect(houseNumberInSentence("tem preto?")).toBeNull();
+    expect(houseNumberInSentence("245 em 20cm ou 30cm?")).toBeNull();
   });
 });
