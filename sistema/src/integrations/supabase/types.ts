@@ -1939,6 +1939,7 @@ export type Database = {
       }
       whatsapp_automation: {
         Row: {
+          install_quote_text: string
           pix_receipt_enabled: boolean
           pix_receipt_reply_text: string
           address_done_text: string
@@ -2003,6 +2004,7 @@ export type Database = {
           updated_by: string | null
         }
         Insert: {
+          install_quote_text?: string
           pix_receipt_enabled?: boolean
           pix_receipt_reply_text?: string
           address_done_text?: string
@@ -2067,6 +2069,7 @@ export type Database = {
           updated_by?: string | null
         }
         Update: {
+          install_quote_text?: string
           pix_receipt_enabled?: boolean
           pix_receipt_reply_text?: string
           address_done_text?: string

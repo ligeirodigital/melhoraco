@@ -60,6 +60,20 @@ export interface AutomationSettings {
   address_done_text: string;
   pix_receipt_enabled: boolean;
   pix_receipt_reply_text: string;
+  install_quote_text: string;
+}
+
+/** Instalação em Fortaleza (mesmo valor da página do orçamento e da resposta pronta). */
+export const INSTALL_FEE = 100;
+
+/** Tira as linhas com {variável} que ficou sem valor (ex.: 20cm fora do catálogo) e troca as outras. */
+function fillLines(text: string, vars: Record<string, string | undefined>, names: string[]): string {
+  const re = new RegExp(`\\{(${names.join("|")})\\}`, "g");
+  return text
+    .split("\n")
+    .filter((line) => ![...line.matchAll(re)].some((m) => vars[m[1]] === undefined))
+    .join("\n")
+    .replace(re, (_m, k: string) => vars[k] ?? "");
 }
 
 /** Marca da mensagem de orçamento copiada da página /interno. */
@@ -286,14 +300,50 @@ export function parseSizedHouse(text: string | null | undefined): { numero: stri
   return house ? { numero: house.numero, size: sizes[0] as 20 | 30 } : null;
 }
 
-/** Orçamento de 20/30 cm: {numero}, {digitos}, {tamanho}, {total} e {parcela}. */
+/** Orçamento de 20/30 cm: {numero}, {digitos}, {tamanho}, {total}, {parcela} e {total_instalacao}. */
 export function renderSizeQuote(template: string, numero: string, size: number, unit: number): string {
   const digitos = numero.length;
   const total = digitos * unit;
   const vars: Record<string, string> = {
     numero, digitos: String(digitos), tamanho: `${size}cm`, total: brlShort(total), parcela: brlShort(total / 3),
+    total_instalacao: brlShort(total + INSTALL_FEE),
   };
-  return template.replace(/\{(numero|digitos|tamanho|total|parcela)\}/g, (_m, k: string) => vars[k]);
+  return fillLines(template, vars, ["numero", "digitos", "tamanho", "total", "parcela", "total_instalacao"]);
+}
+
+/** Orçamento com instalação: {numeros} (só os números), {instalacao}, {total} e {parcela}. */
+export function renderInstallQuote(template: string, total: number): string {
+  const vars: Record<string, string> = {
+    numeros: brlShort(total - INSTALL_FEE), instalacao: brlShort(INSTALL_FEE), total: brlShort(total), parcela: brlShort(total / 3),
+  };
+  return fillLines(template, vars, ["numeros", "instalacao", "total", "parcela"]);
+}
+
+/**
+ * Cliente que já recebeu o orçamento pedindo outro tamanho ("20cm", "quero de 20", "e de 30 cm?").
+ * Só mensagem curta, sem outro número.
+ */
+export function detectSizeUpgrade(text: string | null | undefined): 20 | 30 | null {
+  const t = strip(text ?? "").trim();
+  if (!t || t.length > 50) return null;
+  if ((t.match(/\d+/g) ?? []).length !== 1) return null;
+  const m = t.match(/\b(20|30)\s*(cm|centimetros?)\b/) ?? t.match(/\b(?:de|do|o|em|pra|para|no|com)\s+(20|30)\b/);
+  return m ? (Number(m[1]) as 20 | 30) : null;
+}
+
+/**
+ * Cliente escolhendo a instalação ("com instalação", "quero instalado"). Pergunta ("vocês instalam?")
+ * fica com a resposta pronta. Depois da oferta de instalação, um "sim"/"quero" também vale.
+ */
+export function detectInstallChoice(text: string | null | undefined, offered = false): boolean {
+  const t = strip(text ?? "").trim();
+  if (!t || t.length > 60) return false;
+  if (/\b(nao|sem|depois)\b/.test(t)) return false;
+  if (/instal/.test(t)) {
+    if (t.includes("?") || /^(quanto|qual|voces|vcs|vc|voce|faz|fazem|tem|como|instalam|e a|e o)\b/.test(t)) return false;
+    return true;
+  }
+  return offered && /^(sim|quero|pode|pode ser|bora|claro|isso|fechado|ok|beleza|quero sim|sim quero|pode sim)\b[!. ]*$/.test(t);
 }
 
 /** Oferta de sinal de 50%: {sinal}, {restante} e {link}. */
@@ -456,8 +506,12 @@ export function fillFaqAnswer(entry: FaqEntry, total: number | null): string | n
   return entry.answer.replace(/\{(total|total_instalacao|parcela_instalacao)\}/g, (_m, k: string) => vars[k] ?? "");
 }
 
-/** Mensagem de orçamento com uma ou mais casas: repete a linha do {numero} para cada casa. */
-export function renderHousesQuote(template: string, houses: string[], unit: number, fullUnit: number): string {
+/**
+ * Mensagem de orçamento com uma ou mais casas: repete a linha do {numero} para cada casa.
+ * {total_20} (com o preço do 20cm) e {total_instalacao} mostram as duas opções que aumentam o pedido;
+ * sem o preço do 20cm, a linha dele some.
+ */
+export function renderHousesQuote(template: string, houses: string[], unit: number, fullUnit: number, unit20?: number | null): string {
   const digitos = houses.reduce((n, h) => n + h.length, 0);
   const q = priceQuote(digitos, unit, fullUnit);
   const lines = template.split("\n").flatMap((line) =>
@@ -465,10 +519,11 @@ export function renderHousesQuote(template: string, houses: string[], unit: numb
       ? houses.map((h) => line.replace(/\{numero\}/g, () => h).replace(/\{digitos\}/g, () => String(h.length)))
       : [line],
   );
-  const vars: Record<string, string> = {
+  const vars: Record<string, string | undefined> = {
     digitos: String(digitos), de: brlShort(q.de), total: brlShort(q.total), economia: brlShort(q.economia), parcela: brlShort(q.parcela),
+    total_20: unit20 ? brlShort(digitos * unit20) : undefined, total_instalacao: brlShort(q.total + INSTALL_FEE),
   };
-  return lines.join("\n").replace(/\{(digitos|de|total|economia|parcela)\}/g, (_m, k: string) => vars[k]);
+  return fillLines(lines.join("\n"), vars, ["digitos", "de", "total", "economia", "parcela", "total_20", "total_instalacao"]);
 }
 
 /** Itens do orçamento no padrão do sistema: um item por algarismo, "Números de inox 15 cm (7)". */
