@@ -78,3 +78,22 @@ describe("mensagens", () => {
     expect(sizeFromItems([null])).toBe(15);
   });
 });
+
+describe("endereço pelo CEP", () => {
+  it("monta o endereço", async () => {
+    const { formatAddress } = await import("../../supabase/functions/_shared/frete");
+    expect(formatAddress({ city: "Fortaleza", uf: "CE", street: "Rua Ana Bilhar", district: "Meireles" }, "60160110"))
+      .toBe("Rua Ana Bilhar, Meireles – Fortaleza/CE – CEP 60160-110");
+    expect(formatAddress({ city: "Pindoretama", uf: "CE", street: "", district: "" }, "62860000"))
+      .toBe("Pindoretama/CE – CEP 62860-000");
+  });
+  it("lê número e referência", async () => {
+    const { addressDetails } = await import("../../supabase/functions/_shared/frete");
+    expect(addressDetails("nº 120, perto da padaria")).toEqual({ number: "120", reference: "perto da padaria" });
+    expect(addressDetails("casa 45 B")).toEqual({ number: "45B", reference: "" });
+    expect(addressDetails("1500 apto 2")).toEqual({ number: "1500", reference: "apto 2" });
+    expect(addressDetails("ok obrigado")).toBeNull();
+    expect(addressDetails("60160-110")).toBeNull();
+    expect(addressDetails("85 99275-3337")).toBeNull();
+  });
+});

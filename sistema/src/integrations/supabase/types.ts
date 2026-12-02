@@ -1865,6 +1865,9 @@ export type Database = {
       }
       whatsapp_automation: {
         Row: {
+          address_done_text: string
+          address_enabled: boolean
+          address_reply_text: string
           preview_enabled: boolean
           preview_text: string
           site_followup_enabled: boolean
@@ -1924,6 +1927,9 @@ export type Database = {
           updated_by: string | null
         }
         Insert: {
+          address_done_text?: string
+          address_enabled?: boolean
+          address_reply_text?: string
           preview_enabled?: boolean
           preview_text?: string
           site_followup_enabled?: boolean
@@ -1983,6 +1989,9 @@ export type Database = {
           updated_by?: string | null
         }
         Update: {
+          address_done_text?: string
+          address_enabled?: boolean
+          address_reply_text?: string
           preview_enabled?: boolean
           preview_text?: string
           site_followup_enabled?: boolean
