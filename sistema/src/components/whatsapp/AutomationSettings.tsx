@@ -17,6 +17,7 @@ import { reportError } from "@/lib/reportError";
 type Settings = Tables<"whatsapp_automation">;
 interface FaqItem { key: string; label: string; keywords: string; answer: string; answer_without_quote?: string; enabled?: boolean }
 const KEY = ["whatsapp-automation"] as const;
+const fachadaExampleUrl = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/melhoraco-fachada-preview/742-15-bege.jpg`;
 
 function Toggle({ label, hint, checked, onChange, disabled }: { label: string; hint: string; checked: boolean; onChange: (v: boolean) => void; disabled?: boolean }) {
   return (
@@ -149,6 +150,7 @@ export function AutomationSettings() {
         <Toggle label="Abertura automática" hint="Responde na hora o lead novo com a abertura do roteiro." checked={form.auto_reply_enabled} onChange={(v) => set("auto_reply_enabled", v)} disabled={ro} />
         <Toggle label="Orçamento automático" hint="Cada lead novo vira cliente + orçamento pendente no sistema." checked={form.auto_quote_enabled} onChange={(v) => set("auto_quote_enabled", v)} disabled={ro} />
         <Toggle label="Orçamento na hora" hint="Lead respondeu com o número da casa: manda o orçamento de 15cm calculado." checked={form.auto_price_enabled} onChange={(v) => set("auto_price_enabled", v)} disabled={ro} />
+        <Toggle label="Prévia da fachada" hint="Logo depois do orçamento automático, manda uma foto com o número do cliente em inox." checked={form.preview_enabled} onChange={(v) => set("preview_enabled", v)} disabled={ro} />
         <Toggle label="Respostas de dúvidas" hint="Pagar na entrega, endereço, confiável, preto, instalação… com os textos do roteiro." checked={form.faq_enabled} onChange={(v) => set("faq_enabled", v)} disabled={ro} />
         <Toggle label="Fechamento Pix/cartão" hint="Cliente responde pix ou cartão depois do orçamento: manda a chave ou o link da InfinityPay." checked={form.closing_enabled} onChange={(v) => set("closing_enabled", v)} disabled={ro} />
         <Toggle label="Mais de uma casa" hint="Outro número da casa depois do orçamento soma no mesmo orçamento (mesmo número: nada)." checked={form.multi_house_enabled} onChange={(v) => set("multi_house_enabled", v)} disabled={ro} />
@@ -266,6 +268,12 @@ export function AutomationSettings() {
         <h3 className="font-black">IA, tamanhos maiores e sinal</h3>
         <Message label="O que a IA sabe" hint="Só fatos verdadeiros da loja (prazo, entrega, material, garantia…). A IA não responde nada que não esteja aqui." value={form.ai_knowledge} onChange={(v) => set("ai_knowledge", v)} disabled={ro} />
         <Message label="Orçamento de 20/30 cm" hint="Quando o cliente manda o número com o tamanho (ex.: “245 20cm”). {numero}, {digitos}, {tamanho}, {total} e {parcela}. Mantenha “Seu orçamento Melhoraço” e “por *{total}*”." value={form.size_quote_text} onChange={(v) => set("size_quote_text", v)} disabled={ro} />
+        <div className="grid sm:grid-cols-[1fr_160px] gap-3 items-start">
+          <Message label="Legenda da prévia da fachada" hint="{numero} e {tamanho}. A foto é gerada na hora com o número do cliente." value={form.preview_text} onChange={(v) => set("preview_text", v)} disabled={ro} />
+          <a href={fachadaExampleUrl} target="_blank" rel="noreferrer" className="block rounded-2xl overflow-hidden border" title="Exemplo da prévia">
+            <img src={fachadaExampleUrl} alt="Exemplo da prévia da fachada com o número 742" className="w-full h-auto" loading="lazy" />
+          </a>
+        </div>
         <Message label="Oferta de sinal (vai junto da resposta de pagar na entrega)" hint="{sinal}, {restante} e {link} (link de 50%)." value={form.deposit_text} onChange={(v) => set("deposit_text", v)} disabled={ro} />
       </section>
 

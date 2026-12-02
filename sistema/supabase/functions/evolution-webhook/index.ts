@@ -10,6 +10,7 @@ import {
 } from "../_shared/whatsappAutomation.ts";
 import { appSecret, sendEvolutionMedia, sendEvolutionText } from "../_shared/evolutionSend.ts";
 import { transcribeWhatsAppAudio } from "../_shared/audioTranscription.ts";
+import { previewUrl, renderPreviewCaption } from "../_shared/fachadaPreview.ts";
 
 declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void } | undefined;
 
@@ -334,6 +335,7 @@ async function autoPrice(lead: any, phone: string, numero: string, quoteMsg: { a
   const sent = await sendEvolutionText(sql, phone, body, { automation: "auto_price", numero, houses: next });
   if (!sent.ok) return console.error("auto-price", sent.error);
   await sql`update melhoraco.whatsapp_leads set houses = ${next} where contact_phone = ${phone}`;
+  await sendFachadaPreview(phone, numero, 15, settings);
   if (!lead.quote_id) return;
   try {
     // Só refaz os itens se o orçamento ainda tem apenas itens do robô (15cm); se o atendente editou, preserva.
@@ -354,6 +356,16 @@ async function autoPrice(lead: any, phone: string, numero: string, quoteMsg: { a
   } catch (e) {
     console.error("auto-price items", e);
   }
+}
+
+/** Prévia da fachada: foto com o número do cliente em inox, logo depois do orçamento do robô. */
+async function sendFachadaPreview(phone: string, numero: string, size: number, settings: AutomationSettings) {
+  if (!settings.preview_enabled) return;
+  await new Promise((r) => setTimeout(r, 2000));
+  const url = previewUrl(Deno.env.get("SUPABASE_URL")!, numero, size);
+  const caption = renderPreviewCaption(settings.preview_text, numero, size);
+  const sent = await sendEvolutionMedia(sql, phone, url, caption, { automation: "preview", numero, size });
+  if (!sent.ok) console.error("fachada-preview", sent.error);
 }
 
 /** Link curto de pagamento do orçamento (total ou sinal de 50%). */
@@ -387,6 +399,7 @@ async function autoSizePrice(lead: any, phone: string, numero: string, size: num
   const sent = await sendEvolutionText(sql, phone, body, { automation: "auto_price", numero, size });
   if (!sent.ok) return console.error("size-price", sent.error);
   await sql`update melhoraco.whatsapp_leads set houses = ${[numero]} where contact_phone = ${phone}`;
+  await sendFachadaPreview(phone, numero, size, settings);
   if (!lead.quote_id) return;
   try {
     await sql.begin(async (tx: any) => {
