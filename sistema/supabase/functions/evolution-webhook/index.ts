@@ -10,7 +10,7 @@ import {
 } from "../_shared/whatsappAutomation.ts";
 import { appSecret, sendEvolutionMedia, sendEvolutionText } from "../_shared/evolutionSend.ts";
 import { transcribeWhatsAppAudio } from "../_shared/audioTranscription.ts";
-import { previewUrl, renderPreviewCaption } from "../_shared/fachadaPreview.ts";
+import { previewUrl, renderPreviewCaption } from "../_shared/fachadaUrl.ts";
 
 declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void } | undefined;
 

@@ -1,9 +1,11 @@
 // Prévia da fachada: número da casa em inox espelhado sobre uma parede (SVG puro, sem rede).
 // A parede (com rodapé) vem pronta em img/previa/parede-<cor>.jpg; aqui só desenhamos os números e a régua.
 import { DIGITS, TEXT } from "./fachadaGlyphs.ts";
+import type { WallColor } from "./fachadaUrl.ts";
+export { previewUrl, renderPreviewCaption } from "./fachadaUrl.ts";
+export type { WallColor } from "./fachadaUrl.ts";
 
-export const WALL_COLORS = ["bege", "branco", "cinza", "grafite"] as const;
-export type WallColor = (typeof WALL_COLORS)[number];
+export const WALL_COLORS: readonly WallColor[] = ["bege", "branco", "cinza", "grafite"];
 export type PreviewSize = 15 | 20 | 30;
 
 const SITE = "https://melhoraco.vercel.app";
@@ -20,17 +22,6 @@ export function parsePreviewName(name: string): { numero: string; size: PreviewS
   const cor = (m[3]?.toLowerCase() ?? "bege") as WallColor;
   if (!WALL_COLORS.includes(cor)) return null;
   return { numero: m[1], size: Number(m[2] ?? 15) as PreviewSize, cor };
-}
-
-/** Endereço público da imagem (termina em .jpg para o WhatsApp tratar como foto). */
-export function previewUrl(supabaseUrl: string, numero: string, size: number = 15, cor: WallColor = "bege"): string {
-  const s = [15, 20, 30].includes(size) ? size : 15;
-  return `${supabaseUrl.replace(/\/+$/, "")}/functions/v1/melhoraco-fachada-preview/${numero}-${s}-${cor}.jpg`;
-}
-
-/** Legenda da foto: {numero} e {tamanho}. */
-export function renderPreviewCaption(template: string, numero: string, size: number = 15): string {
-  return template.split("{numero}").join(numero).split("{tamanho}").join(String(size)).trim();
 }
 
 const f1 = (n: number) => n.toFixed(1);
