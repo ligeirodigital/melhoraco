@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { CheckCircle2, CreditCard, Loader2, MapPin, PenTool, Truck, Wrench } from "lucide-react";
+import { CheckCircle2, CreditCard, Loader2, MapPin, PenTool, Store, Truck, Wrench } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -16,6 +16,7 @@ type CheckoutQuote = {
   id: string;
   client_view_token?: string | null;
   delivery_address?: string | null;
+  delivery_type?: string | null;
   installation_fee?: number | null;
   installation_required?: boolean | null;
   quote_items?: { product_name?: string | null }[] | null;
@@ -29,12 +30,25 @@ interface Props {
   onPayOnDelivery: () => void;
 }
 
+type Mode = "entrega" | "retirada";
+
 /**
- * Bloco de fechamento no topo da página do orçamento: endereço (quando falta),
- * instalação opcional e pagamento pela InfinityPay (Pix ou cartão).
+ * Como o pedido chega: retirada marcada, ou entrega com endereço. Sem nenhum dos dois, o cliente
+ * ainda não escolheu (o padrão "entrega" do cadastro não conta como escolha).
+ */
+export function initialDeliveryMode(quote: Pick<CheckoutQuote, "delivery_type" | "delivery_address">): Mode | null {
+  if (quote.delivery_type === "retirada") return "retirada";
+  if (quote.delivery_address?.trim()) return "entrega";
+  return null;
+}
+
+/**
+ * Bloco de fechamento no topo da página do orçamento: entrega ou retirada (com endereço quando
+ * é entrega), instalação opcional e pagamento pela InfinityPay (Pix ou cartão).
  */
 export function PublicCheckoutCard({ quote, total, onUpdated, onPayNow, onPayOnDelivery }: Props) {
   const hasAddress = !!quote.delivery_address?.trim();
+  const [mode, setMode] = useState<Mode | null>(() => initialDeliveryMode(quote));
   const [editing, setEditing] = useState(!hasAddress);
   const [saving, setSaving] = useState(false);
   const [paying, setPaying] = useState(false);
@@ -98,7 +112,36 @@ export function PublicCheckoutCard({ quote, total, onUpdated, onPayNow, onPayOnD
     }
   };
 
-  const ensureAddress = async () => (editing ? saveAddress() : true);
+  const chooseMode = async (next: Mode) => {
+    if (next === mode) return;
+    const previous = mode;
+    setMode(next);
+    if (next === "entrega" && !hasAddress) {
+      setEditing(true);
+      return; // vira entrega quando o endereço for salvo
+    }
+    setSaving(true);
+    try {
+      await call({ p_delivery_type: next });
+      await onUpdated();
+    } catch (e) {
+      setMode(previous);
+      reportError(e, { scope: "public-checkout/delivery-type", fallbackMessage: "Não conseguimos salvar a escolha. Tente de novo." });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  /** Antes de pagar: precisa ter escolhido entrega ou retirada e, na entrega, ter o endereço. */
+  const ensureAddress = async () => {
+    if (!mode) {
+      toast.error("Escolha se é para entrega ou retirada.");
+      document.getElementById("entrega-ou-retirada")?.scrollIntoView({ behavior: "smooth", block: "center" });
+      return false;
+    }
+    if (mode === "retirada") return true;
+    return editing || !hasAddress ? saveAddress() : true;
+  };
 
   const payNow = async () => {
     if (!(await ensureAddress())) return;
@@ -119,16 +162,42 @@ export function PublicCheckoutCard({ quote, total, onUpdated, onPayNow, onPayOnD
       </div>
 
       <div className="p-5 space-y-5">
-        {/* Entrega */}
-        <div className="space-y-3">
-          <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest flex items-center gap-1.5"><MapPin className="w-3 h-3" /> Onde entregamos</p>
-          {editing ? (
+        {/* Entrega ou retirada */}
+        <div id="entrega-ou-retirada" className="space-y-3">
+          <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest flex items-center gap-1.5"><MapPin className="w-3 h-3" /> Como você quer receber?</p>
+          <div role="radiogroup" aria-label="Entrega ou retirada" className="grid grid-cols-2 gap-2">
+            {([
+              { value: "entrega" as const, label: "Entrega", hint: "No seu endereço", Icon: Truck },
+              { value: "retirada" as const, label: "Retirada", hint: "Na nossa fábrica", Icon: Store },
+            ]).map(({ value, label, hint, Icon }) => (
+              <button
+                key={value}
+                type="button"
+                role="radio"
+                aria-checked={mode === value}
+                disabled={saving}
+                onClick={() => chooseMode(value)}
+                className={cn(
+                  "min-h-[56px] flex items-center gap-2 rounded-lg border-2 p-3 text-left transition-colors",
+                  mode === value ? "border-green-600 bg-green-50" : "border-slate-200 hover:border-slate-400",
+                )}
+              >
+                <Icon className="w-5 h-5 text-slate-500 shrink-0" />
+                <span>
+                  <span className="block font-bold text-slate-900 text-sm">{label}</span>
+                  <span className="block text-xs text-slate-500">{hint}</span>
+                </span>
+              </button>
+            ))}
+          </div>
+
+          {mode === "entrega" && (editing ? (
             <div className="grid grid-cols-6 gap-2">
               <Input aria-label="CEP" inputMode="numeric" autoComplete="postal-code" placeholder="CEP" className="col-span-2 h-12" value={addr.cep} onChange={e => lookupCep(e.target.value)} />
               <Input aria-label="Rua" autoComplete="address-line1" placeholder="Rua" className="col-span-4 h-12" value={addr.street} onChange={e => setAddr(a => ({ ...a, street: e.target.value }))} />
               <Input aria-label="Número" inputMode="numeric" placeholder="Nº" className="col-span-2 h-12" value={addr.number} onChange={e => setAddr(a => ({ ...a, number: e.target.value }))} />
               <Input aria-label="Bairro" placeholder="Bairro" className="col-span-4 h-12" value={addr.neighborhood} onChange={e => setAddr(a => ({ ...a, neighborhood: e.target.value }))} />
-              <Input aria-label="Complemento" placeholder="Complemento (opcional)" className="col-span-6 h-12" value={addr.complement} onChange={e => setAddr(a => ({ ...a, complement: e.target.value }))} />
+              <Input aria-label="Complemento" placeholder="Complemento ou ponto de referência (opcional)" className="col-span-6 h-12" value={addr.complement} onChange={e => setAddr(a => ({ ...a, complement: e.target.value }))} />
               {hasAddress && (
                 <button type="button" onClick={() => setEditing(false)} className="col-span-6 text-left text-xs font-bold text-slate-500 underline">Manter o endereço anterior</button>
               )}
@@ -138,11 +207,19 @@ export function PublicCheckoutCard({ quote, total, onUpdated, onPayNow, onPayOnD
               <p className="text-sm font-semibold text-slate-800">{quote.delivery_address}</p>
               <button type="button" onClick={() => setEditing(true)} className="shrink-0 text-xs font-bold text-slate-500 underline">Alterar</button>
             </div>
+          ))}
+          {mode === "entrega" && (
+            <p className="text-xs font-semibold text-green-700 flex items-center gap-1.5">
+              <Truck className="w-3.5 h-3.5" />
+              Pagando agora: entrega grátis em Fortaleza{only15 ? " · pronto em 24h" : ""}
+            </p>
           )}
-          <p className="text-xs font-semibold text-green-700 flex items-center gap-1.5">
-            <Truck className="w-3.5 h-3.5" />
-            Pagando agora: entrega grátis em Fortaleza{only15 ? " · pronto em 24h" : ""}
-          </p>
+          {mode === "retirada" && (
+            <p className="text-xs font-semibold text-slate-600 flex items-center gap-1.5">
+              <Store className="w-3.5 h-3.5" />
+              Retirada sem custo na nossa fábrica em Fortaleza. Combinamos o horário pelo WhatsApp.
+            </p>
+          )}
         </div>
 
         {/* Instalação */}
@@ -189,7 +266,7 @@ export function PublicCheckoutCard({ quote, total, onUpdated, onPayNow, onPayOnD
             disabled={saving}
             className="w-full flex items-center justify-center gap-2 pt-1 text-xs font-bold text-slate-500 hover:text-slate-900"
           >
-            <PenTool className="w-3.5 h-3.5" /> Prefiro pagar na entrega (frete calculado pelo endereço)
+            <PenTool className="w-3.5 h-3.5" /> {mode === "retirada" ? "Prefiro pagar na retirada" : "Prefiro pagar na entrega (frete calculado pelo endereço)"}
           </button>}
           {!only15 && <p className="text-[11px] text-center text-slate-500">20 e 30 cm são feitos sob encomenda: pagamento no pedido, pronto em 7 dias úteis.</p>}
         </div>

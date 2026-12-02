@@ -1,7 +1,7 @@
 import { discountPercent, itemCatalog, priceUnit, sizeLabel } from "@/lib/catalog";
 import { Page, Text, View, Document, StyleSheet, Image, Link } from '@react-pdf/renderer';
 import { FullQuote } from '../lib/cloudStore';
-import { formatCurrency } from '../lib/formatQuote';
+import { formatCurrency, numberFromDetails } from '../lib/formatQuote';
 import { computeQuoteTotals, groupDocumentItems } from '../lib/quoteCalculations';
 import { paymentMethodLabel, resolveDocumentSettings } from '../lib/documents';
 import { DOC, doc, DocFooter } from './pdf/DocumentParts';
@@ -84,7 +84,7 @@ export const QuotePDF = ({
                 {g.product?.image_url ? <Image src={g.product.image_url} style={{ width: 28, height: 28, objectFit: 'contain' }} /> : null}
                 <View style={{ flex: 1 }}>
                   <Text style={s.tdBold}>{sizeLabel(g.mainName) !== 'Inox' ? sizeLabel(g.mainName) : g.mainName}</Text>
-                  <Text style={s.small}>{g.mainName}{g.details.length ? ` · ${g.details.join('')}` : ''}</Text>
+                  <Text style={s.small}>{g.mainName}{g.details.length ? ` · nº ${numberFromDetails(g.details)}` : ''}</Text>
                 </View>
               </View>
               <Text style={[s.td, s.cQty]}>{g.quantity}</Text>

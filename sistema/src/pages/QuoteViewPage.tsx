@@ -19,7 +19,7 @@ import {
   ChevronRight, Calendar as CalendarIcon, User, Phone, Package,
   Zap, Check, ReceiptText
 } from "lucide-react";
-import { formatCurrency, getQuoteTotal, formatWhatsApp } from "@/lib/formatQuote";
+import { formatCurrency, getQuoteTotal, formatWhatsApp, displayItems } from "@/lib/formatQuote";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { LazyPdfButton } from "@/components/LazyPdfButton";
@@ -750,7 +750,7 @@ const QuoteViewPage = () => {
               </div>
 
               <div className="divide-y divide-slate-50">
-                {quote.items.map((item, i) => (
+                {displayItems(quote.items).map((item, i) => (
                   <motion.div 
                     key={i} 
                     whileHover={{ backgroundColor: "rgba(248, 250, 252, 0.5)" }}
@@ -761,17 +761,18 @@ const QuoteViewPage = () => {
                         {String(i + 1).padStart(2, '0')}
                       </div>
                       <div>
-                        <h4 className="text-xl font-black text-slate-900">{item.product_name}</h4>
+                        <h4 className="text-xl font-black text-slate-900">{item.title}</h4>
+                        {item.number && <p className="text-lg font-black text-primary tracking-wider">nº {item.number}</p>}
                         <div className="flex items-center gap-3 mt-1 text-slate-400 font-bold text-sm">
-                          <span>{item.quantity} un</span>
+                          <span>{item.quantityLabel}</span>
                           <span className="w-1 h-1 bg-slate-200 rounded-full" />
-                          <span>{formatCurrency(item.unit_price)} / un</span>
+                          <span>{formatCurrency(item.unitPrice)} / {item.number ? "dígito" : "un"}</span>
                         </div>
                       </div>
                     </div>
                     <div className="text-right">
                       <p className="text-2xl font-black text-slate-900 tracking-tighter">
-                        {formatCurrency(item.unit_price * item.quantity)}
+                        {formatCurrency(item.total)}
                       </p>
                     </div>
                   </motion.div>
