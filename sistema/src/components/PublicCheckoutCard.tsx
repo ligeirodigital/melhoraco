@@ -8,6 +8,7 @@ import { formatCurrency } from "@/lib/formatQuote";
 import { reportError } from "@/lib/reportError";
 import { sizeLabel } from "@/lib/catalog";
 import { cn } from "@/lib/utils";
+import { PublicAccessories } from "@/components/PublicAccessories";
 
 /** Valor fixo da instalação em Fortaleza (o servidor aplica o mesmo valor). */
 export const INSTALLATION_FEE = 100;
@@ -136,7 +137,7 @@ export function PublicCheckoutCard({ quote, total, onUpdated, onPayNow, onPayOnD
   const ensureAddress = async () => {
     if (!mode) {
       toast.error("Escolha se é para entrega ou retirada.");
-      document.getElementById("entrega-ou-retirada")?.scrollIntoView({ behavior: "smooth", block: "center" });
+      document.getElementById("entrega-ou-retirada")?.scrollIntoView?.({ behavior: "smooth", block: "center" });
       return false;
     }
     if (mode === "retirada") return true;
@@ -247,6 +248,11 @@ export function PublicCheckoutCard({ quote, total, onUpdated, onPayNow, onPayOnD
               {installationOn ? <CheckCircle2 className="w-5 h-5 text-green-600" /> : <span className="w-5 h-5 rounded-full border-2 border-slate-300" />}
             </span>
           </button>
+        )}
+
+        {/* Acessórios para quem instala sozinho */}
+        {!installationOn && quote.client_view_token && (
+          <PublicAccessories quoteId={quote.id} token={quote.client_view_token} onChanged={onUpdated} />
         )}
 
         {/* Pagamento */}

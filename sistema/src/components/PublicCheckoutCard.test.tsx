@@ -14,10 +14,10 @@ it("sem endereço, pergunta entrega ou retirada, pede o endereço e só paga dep
   render(<PublicCheckoutCard quote={base} total={177} onUpdated={onUpdated} onPayNow={onPayNow} onPayOnDelivery={vi.fn()} />);
   expect(screen.queryByLabelText("Rua")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: /Pagar agora/ }));
-  await waitFor(() => expect(rpc).not.toHaveBeenCalled());
+  await waitFor(() => expect(rpc).not.toHaveBeenCalledWith("update_public_quote_checkout", expect.anything()));
   expect(onPayNow).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("radio", { name: /Entrega/ }));
-  expect(rpc).not.toHaveBeenCalled();
+  expect(rpc).not.toHaveBeenCalledWith("update_public_quote_checkout", expect.anything());
   fireEvent.click(screen.getByRole("button", { name: /Pagar agora/ }));
   await waitFor(() => expect(onPayNow).not.toHaveBeenCalled());
   fireEvent.change(screen.getByLabelText("Rua"), { target: { value: "Rua A" } });
@@ -57,4 +57,17 @@ it("retirada: grava a escolha e paga sem endereço", async () => {
 it("pedido já marcado como retirada pela equipe vem escolhido", () => {
   render(<PublicCheckoutCard quote={{ ...base, delivery_type: "retirada" }} total={177} onUpdated={vi.fn()} onPayNow={vi.fn()} onPayOnDelivery={vi.fn()} />);
   expect(screen.getByRole("radio", { name: /Retirada/ })).toHaveAttribute("aria-checked", "true");
+});
+
+it("sem instalação, oferece os acessórios e adiciona com um toque", async () => {
+  rpc.mockImplementation(async (fn: string) => fn === "get_public_accessories"
+    ? { data: [{ id: "a1", name: "Bisnaguinha de silicone", price: 15, in_quote: false }], error: null }
+    : { data: { ok: true }, error: null });
+  const onUpdated = vi.fn();
+  render(<PublicCheckoutCard quote={{ ...base, delivery_address: "Rua B 2" }} total={177} onUpdated={onUpdated} onPayNow={vi.fn()} onPayOnDelivery={vi.fn()} />);
+  const sw = await screen.findByRole("switch", { name: /Bisnaguinha/ });
+  fireEvent.click(sw);
+  await waitFor(() => expect(rpc).toHaveBeenCalledWith("toggle_public_quote_accessory", expect.objectContaining({ p_product_id: "a1", p_on: true })));
+  await waitFor(() => expect(onUpdated).toHaveBeenCalled());
+  expect(screen.getByRole("switch", { name: /Bisnaguinha/ })).toHaveAttribute("aria-checked", "true");
 });
