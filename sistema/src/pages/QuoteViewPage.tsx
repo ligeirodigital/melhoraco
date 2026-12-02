@@ -435,7 +435,7 @@ const QuoteViewPage = () => {
               variant="outline" 
               className="h-14 rounded-2xl gap-3 px-8 font-black bg-white premium-border hover:shadow-premium-hover transition-all text-slate-700 hover:text-blue-600 group"
               onClick={() => {
-                const text = formatWhatsApp(quote, settings.data?.nubank_pix_key, settings.data?.nubank_pix_name);
+                const text = formatWhatsApp(quote);
                 navigator.clipboard.writeText(text);
                 toast.success("Texto formatado copiado!");
               }}
@@ -450,7 +450,7 @@ const QuoteViewPage = () => {
                 const portalUrl = quote.order_token
                   ? `${appUrl()}/p/${quote.order_token}`
                   : `${appUrl()}/p/q_${quote.id}_${quote.client_view_token}`;
-                const text = formatWhatsApp(quote, settings.data?.nubank_pix_key, settings.data?.nubank_pix_name, portalUrl);
+                const text = formatWhatsApp(quote, undefined, undefined, portalUrl);
                 navigator.clipboard.writeText(text);
                 toast.success("Texto + Link do Portal copiado!");
               }}

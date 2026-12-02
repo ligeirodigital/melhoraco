@@ -58,6 +58,8 @@ export interface AutomationSettings {
   address_enabled: boolean;
   address_reply_text: string;
   address_done_text: string;
+  pix_receipt_enabled: boolean;
+  pix_receipt_reply_text: string;
 }
 
 /** Marca da mensagem de orçamento copiada da página /interno. */

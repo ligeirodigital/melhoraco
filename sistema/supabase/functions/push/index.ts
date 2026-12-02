@@ -6,7 +6,8 @@
 // WhatsApp do cliente já com a mensagem e o link do orçamento),
 // daily_summary (fim do dia, pelo pg_cron: meta do mês e números de hoje -> administradores),
 // waiting_customers (cliente esperando resposta no WhatsApp há N min -> administradores e equipe),
-// whatsapp_status (vigia: WhatsApp do sistema parou de receber ou voltou -> administradores).
+// whatsapp_status (vigia: WhatsApp do sistema parou de receber ou voltou -> administradores),
+// pix_receipt (cliente mandou comprovante de Pix: conferir e confirmar -> administradores e equipe).
 import webpush from "npm:web-push@3.6.7";
 import { createClient } from "npm:@supabase/supabase-js@2.57.4";
 
@@ -141,6 +142,16 @@ Deno.serve(async (req) => {
         tag: "whatsapp-status",
       }
       : { title: "✅ WhatsApp do sistema voltou", body: "As mensagens voltaram a chegar e o robô está respondendo.", url: "/sistema/whatsapp", tag: "whatsapp-status" };
+  } else if (kind === "pix_receipt" && body.quote_id) {
+    const { data: team } = await db.from("user_roles").select("user_id").in("role", ["admin", "staff"]);
+    userIds = [...new Set((team ?? []).map((a: { user_id: string }) => a.user_id))];
+    const amount = Number(body.amount) || 0;
+    message = {
+      title: `🧾 Comprovante de Pix${body.name ? ` de ${String(body.name)}` : ""}`,
+      body: `${amount ? brl(amount) : "Valor não lido"}${body.total ? ` · pedido ${brl(Number(body.total))}` : ""}. ${body.matches ? "Confere com o pedido." : "Confira antes de confirmar."} Toque para ver.`,
+      url: "/sistema/?comprovantes=1",
+      tag: `pix-receipt-${String(body.quote_id)}`,
+    };
   } else {
     return json({ ok: false, reason: "invalid_kind" }, 400);
   }

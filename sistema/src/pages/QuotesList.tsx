@@ -377,7 +377,7 @@ export default function QuotesList() {
                                   ? `${appUrl()}/p/${q.order_token}`
                                   : `${appUrl()}/p/q_${q.id}_${q.client_view_token}`;
                                 
-                                const text = formatWhatsApp(q, settings.data?.nubank_pix_key, settings.data?.nubank_pix_name, portalUrl);
+                                const text = formatWhatsApp(q, undefined, undefined, portalUrl);
                                 navigator.clipboard.writeText(text);
                                 toast.success("Orçamento copiado para WhatsApp!");
                                 mutations.markFollowUp.mutate(q.id);

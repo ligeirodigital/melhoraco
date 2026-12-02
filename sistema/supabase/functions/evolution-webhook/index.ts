@@ -4,13 +4,14 @@
 import postgres from "npm:postgres@3.4.4";
 import {
   adInfo, brlShort, brlToNumber, cardClosingMessage, detectPayChoice, digitItems, fillFaqAnswer, fillTemplate, firstName,
-  isStopRequest, matchesKeywords, matchFaq, parseHouseNumber, pixClosingMessage, pixLinkClosingMessage, QUOTE_MARKER, quoteValues,
+  isStopRequest, matchesKeywords, matchFaq, parseHouseNumber, pixLinkClosingMessage, QUOTE_MARKER, quoteValues,
   houseNumberInSentence, parseAiAnswer, parseSizedHouse, referralCandidates, referralLine, renderDeposit, renderHousesQuote, renderSizeQuote, withUpsell,
   type AutomationSettings,
 } from "../_shared/whatsappAutomation.ts";
 import { appSecret, sendEvolutionMedia, sendEvolutionText } from "../_shared/evolutionSend.ts";
 import { transcribeWhatsAppAudio } from "../_shared/audioTranscription.ts";
 import { previewUrl, renderPreviewCaption } from "../_shared/fachadaUrl.ts";
+import { checkReceipt, parseReceipt, RECEIPT_PROMPT } from "../_shared/pixReceipt.ts";
 import {
   addressDetails, detectShippingChoice, formatAddress, isLocalCity, lookupCep, packageFor, parseCep, quoteMelhorEnvio, renderShippingChoice, renderShippingQuote,
   sizeFromItems, type ShippingOption, type ShippingSettings,
@@ -154,6 +155,92 @@ async function saveCustomerPhoto(phone: string, waId: string, caption: string | 
       await new Promise((r) => setTimeout(r, 2500));
       await sendEvolutionText(sql, phone, settings.photo_thanks_text, { automation: "photo_thanks", quote_id: ctx.quote_id });
     }
+  }
+}
+
+/** Baixa a foto/áudio da mensagem pela Evolution (precisa da mensagem inteira, ela não guarda). */
+async function downloadMedia(waMessage: { key: unknown; message: unknown }): Promise<{ base64: string; mime: string } | null> {
+  const [base, apiKey, instance] = await Promise.all([appSecret(sql, "evolution_url"), appSecret(sql, "evolution_api_key"), appSecret(sql, "evolution_instance")]);
+  if (!base || !apiKey || !instance) return null;
+  const res = await fetch(`${base.replace(/\/+$/, "")}/chat/getBase64FromMediaMessage/${encodeURIComponent(instance)}`, {
+    method: "POST",
+    headers: { apikey: apiKey, "Content-Type": "application/json" },
+    body: JSON.stringify({ message: { key: waMessage.key, message: waMessage.message }, convertToMp4: false }),
+  });
+  const m = await res.json().catch(() => ({}));
+  if (!res.ok || !m?.base64) {
+    console.error("media-download", res.status, m?.message);
+    return null;
+  }
+  return { base64: String(m.base64).replace(/^data:[^,]+,/, ""), mime: String(m.mimetype || "image/jpeg").split(";")[0] };
+}
+
+/**
+ * Foto de quem tem pedido em aberto: se for comprovante de Pix, a IA lê valor, data e recebedor, guarda
+ * para o atendente conferir, responde ao cliente e avisa no celular. Nunca marca como pago sozinho.
+ */
+async function handlePixReceipt(phone: string, waId: string, waMessage: { key: unknown; message: unknown }) {
+  if (phone.startsWith("lid:")) return;
+  const [settings] = await sql`select pix_receipt_enabled, pix_receipt_reply_text from melhoraco.whatsapp_automation where id = 1`;
+  if (!settings?.pix_receipt_enabled) return;
+  const key = phone.slice(-8);
+  const [quote] = await sql`
+    select q.id, q.client_id, c.name, melhoraco.quote_total(q.id)::float as total
+    from melhoraco.quotes q join melhoraco.clients c on c.id = q.client_id
+    where right(regexp_replace(coalesce(c.phone, ''), '[^0-9]', '', 'g'), 8) = ${key}
+      and coalesce(q.payment_status, '') <> 'paid' and coalesce(q.status, '') <> 'recusado'
+      and q.created_at > now() - interval '30 days'
+    order by q.created_at desc limit 1`;
+  if (!quote) return;
+  const groqKey = await appSecret(sql, "groq_api_key");
+  if (!groqKey) return;
+  const media = await downloadMedia(waMessage);
+  if (!media) return;
+  const ai = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${groqKey}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      model: "qwen/qwen3.8-27b",
+      temperature: 0,
+      max_tokens: 600,
+      reasoning_format: "hidden",
+      messages: [{ role: "user", content: [
+        { type: "text", text: RECEIPT_PROMPT },
+        { type: "image_url", image_url: { url: `data:${media.mime};base64,${media.base64}` } },
+      ] }],
+    }),
+  });
+  const out = await ai.json().catch(() => ({}));
+  if (!ai.ok) return console.error("pix-receipt-ai", ai.status, out?.error?.message);
+  const receipt = parseReceipt(out?.choices?.[0]?.message?.content);
+  if (!receipt?.isReceipt) return;
+  const check = checkReceipt(receipt, Number(quote.total) || 0);
+
+  const bin = atob(media.base64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  const ext = media.mime.includes("png") ? "png" : media.mime.includes("pdf") ? "pdf" : "jpg";
+  const path = `${quote.id}/${waId}.${ext}`;
+  const up = await fetch(`${Deno.env.get("SUPABASE_URL")}/storage/v1/object/comprovantes-pix/${path}`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")}`, "Content-Type": media.mime, "x-upsert": "true" },
+    body: bytes,
+  });
+  if (!up.ok) console.error("pix-receipt-upload", up.status, await up.text().catch(() => ""));
+
+  const inserted = await sql`
+    insert into melhoraco.pix_receipts (quote_id, contact_phone, wa_message_id, storage_path, expected_total, amount, paid_at_text,
+      payer, receiver, receiver_key, txid, bank, matches_total, matches_receiver)
+    values (${quote.id}, ${phone}, ${waId}, ${up.ok ? path : null}, ${quote.total}, ${receipt.amount}, ${receipt.date},
+      ${receipt.payer}, ${receipt.receiver}, ${receipt.receiverKey}, ${receipt.txid}, ${receipt.bank}, ${check.matchesTotal}, ${check.matchesReceiver})
+    on conflict (wa_message_id) do nothing returning id`;
+  if (!inserted.length) return;
+  await sql`select melhoraco.notify_push('pix_receipt', ${sql.json({
+    quote_id: quote.id, name: quote.name, amount: receipt.amount, total: quote.total, matches: check.matchesTotal && check.matchesReceiver !== false,
+  })})`;
+  if (settings.pix_receipt_reply_text?.trim()) {
+    await new Promise((r) => setTimeout(r, 2000));
+    await sendEvolutionText(sql, phone, settings.pix_receipt_reply_text, { automation: "pix_receipt", quote_id: quote.id });
   }
 }
 
@@ -617,8 +704,9 @@ async function autoClosing(lead: any, phone: string, method: "pix" | "cartao", q
   const link = await paymentLinkFor(lead, total);
   let body: string;
   if (method === "pix") {
-    // Pix pelo link (taxa zero e confirmação automática); sem link, a chave do celular.
-    body = link ? pixLinkClosingMessage(total, link) : pixClosingMessage(total);
+    // Pix sempre pelo link (taxa zero e confirmação automática). Sem link, fica com o atendente.
+    if (!link) return;
+    body = pixLinkClosingMessage(total, link);
   } else {
     if (!link) return;
     body = cardClosingMessage(total, link);
@@ -681,7 +769,10 @@ Deno.serve(async (req) => {
                   where wa_message_id = ${d.key.id}`;
               }
             }
-            if (type === "image") await saveCustomerPhoto(phone, d.key.id, d.message?.imageMessage?.caption ?? null, { key: d.key, message: d.message }).catch((e) => console.error("photo", e));
+            if (type === "image") {
+              await saveCustomerPhoto(phone, d.key.id, d.message?.imageMessage?.caption ?? null, { key: d.key, message: d.message }).catch((e) => console.error("photo", e));
+              await handlePixReceipt(phone, d.key.id, { key: d.key, message: d.message }).catch((e) => console.error("pix-receipt", e));
+            }
             await handleInbound(phone, d.pushName ?? null, body, d, d.key.id, kind);
           })().catch((e) => console.error("automation", e));
           if (typeof EdgeRuntime !== "undefined") EdgeRuntime.waitUntil(job); else await job;
