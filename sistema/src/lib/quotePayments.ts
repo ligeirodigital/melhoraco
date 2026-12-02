@@ -58,9 +58,22 @@ export async function deleteQuotePayment(id: string): Promise<void> {
   if (error) throw new Error(error.message);
 }
 
-/** Totais de um pedido a partir dos pagamentos registrados. */
-export function summarizePayments(payments: QuotePayment[], total: number) {
-  const received = roundMoney(payments.reduce((acc, p) => acc + (Number(p.amount) || 0), 0));
+/**
+ * Valor pago online (link da InfinityPay), que não vira lançamento em quote_payments.
+ * Pedido marcado como pago conta o valor do pagamento (ou o total, se não houver).
+ */
+export type OnlinePayInfo = { payment_status?: string | null; payment_amount?: number | string | null; payment_date?: string | null };
+
+export function onlinePaid(quote: OnlinePayInfo, total: number): number {
+  if (quote.payment_status !== "paid") return 0;
+  return roundMoney(Number(quote.payment_amount) || total);
+}
+
+/** Totais de um pedido a partir dos pagamentos registrados (e do pagamento online, se houver). */
+export function summarizePayments(payments: QuotePayment[], total: number, online = 0) {
+  const ledger = roundMoney(payments.reduce((acc, p) => acc + (Number(p.amount) || 0), 0));
+  // O pagamento online e os lançamentos manuais não se somam: o maior deles é o que entrou.
+  const received = Math.max(ledger, roundMoney(online));
   const remaining = Math.max(0, roundMoney(total - received));
   return { received, remaining, paid: total > 0 && remaining <= 0 };
 }

@@ -47,3 +47,13 @@ describe("pagamentos do pedido", () => {
     expect(quitado.toReceive).toBe(0);
   });
 });
+
+describe("pagamento online", () => {
+  it("pedido pago pela InfinityPay conta como recebido, sem somar com lançamentos", async () => {
+    const { onlinePaid, summarizePayments } = await import("./quotePayments");
+    expect(onlinePaid({ payment_status: "paid", payment_amount: "360" }, 360)).toBe(360);
+    expect(onlinePaid({ payment_status: "pending", payment_amount: "360" }, 360)).toBe(0);
+    expect(summarizePayments([], 360, 360)).toEqual({ received: 360, remaining: 0, paid: true });
+    expect(summarizePayments([], 360, 0)).toEqual({ received: 0, remaining: 360, paid: false });
+  });
+});

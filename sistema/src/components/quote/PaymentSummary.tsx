@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { ArrowDown, CheckCircle2 } from "lucide-react";
 import { formatCurrency } from "@/lib/formatQuote";
-import { fetchQuotePayments, quotePaymentsKey, summarizePayments } from "@/lib/quotePayments";
+import { fetchQuotePayments, onlinePaid, quotePaymentsKey, summarizePayments, type OnlinePayInfo } from "@/lib/quotePayments";
 import type { FullQuote } from "@/lib/cloudStore";
 
 /**
@@ -16,7 +16,7 @@ export function PaymentSummary({ quote, total }: { quote: FullQuote; total: numb
   });
 
   const payments = paymentsQuery.data ?? [];
-  const { received, remaining, paid } = summarizePayments(payments, total);
+  const { received, remaining, paid } = summarizePayments(payments, total, onlinePaid(quote as unknown as OnlinePayInfo, total));
   const downPayment = Number((quote as any).down_payment) || 0;
   const sinalDue = downPayment > 0 ? downPayment : total;
 
