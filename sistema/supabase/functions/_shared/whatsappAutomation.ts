@@ -243,6 +243,30 @@ export function parseHouseNumber(text: string | null | undefined): { numero: str
   return { numero, digitos: numero.length };
 }
 
+/**
+ * Número da casa no meio de uma frase ("É 866, quanto é que fica?", "quero pra casa 1302 quanto sai").
+ * Só quando há um único número na mensagem e nada indica que ele é outra coisa (quantidade, preço,
+ * telefone, CEP, data, tamanho). Tamanho 20/30 cm vem junto, para o orçamento sob medida.
+ */
+export function houseNumberInSentence(text: string | null | undefined): { numero: string; size: 15 | 20 | 30 } | null {
+  const raw = (text ?? "").trim();
+  if (!raw || raw.length > 140) return null;
+  let t = strip(raw);
+  const sizes = [...t.matchAll(/\b(15|20|30)\s*(cm|centimetros?)\b/g)].map((m) => Number(m[1]) as 15 | 20 | 30);
+  if (new Set(sizes).size > 1) return null;
+  t = t.replace(/\b(15|20|30)\s*(cm|centimetros?)\b/g, " ");
+  // Dinheiro, telefone, CEP, data/hora, medidas e porcentagens: não é número de casa.
+  if (/r\$|\breais\b|\bcep\b|\d[\d.\s-]{6,}\d|\d+\s*[:/h]\s*\d|\d+\s*(%|mm|m\b|metros?|kg)|\d+\s*x\b/.test(t)) return null;
+  const nums = [...t.matchAll(/(?:^|[^a-z0-9])(\d{1,5})\s?([a-z])?(?![a-z0-9])/g)];
+  if (nums.length !== 1) return null;
+  const [, digits, letter] = nums[0];
+  // Quantidade ("2 números", "3 dígitos", "1 unidade") ou prazo ("2 dias"): não é a casa.
+  const after = t.slice((nums[0].index ?? 0) + nums[0][0].length).trim();
+  if (/^(numeros?|digitos?|unidades?|pecas?|letras?|casas?|dias?|semanas?|anos?|horas?|minutos?|vezes|parcelas?)\b/.test(after)) return null;
+  const numero = (digits + (letter && !/^[eaoh]$/.test(letter) ? letter : "")).toUpperCase();
+  return { numero, size: sizes[0] ?? 15 };
+}
+
 /** Número da casa com tamanho maior ("7630 20cm", "casa 245 de 30 cm"): orçamento sob medida pelo catálogo. */
 export function parseSizedHouse(text: string | null | undefined): { numero: string; size: 20 | 30 } | null {
   const raw = (text ?? "").trim();

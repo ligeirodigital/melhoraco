@@ -5,7 +5,7 @@ import postgres from "npm:postgres@3.4.4";
 import {
   adInfo, brlShort, brlToNumber, cardClosingMessage, detectPayChoice, digitItems, fillFaqAnswer, fillTemplate, firstName,
   isStopRequest, matchesKeywords, matchFaq, parseHouseNumber, pixClosingMessage, pixLinkClosingMessage, QUOTE_MARKER, quoteValues,
-  parseAiAnswer, parseSizedHouse, referralCandidates, referralLine, renderDeposit, renderHousesQuote, renderSizeQuote, withUpsell,
+  houseNumberInSentence, parseAiAnswer, parseSizedHouse, referralCandidates, referralLine, renderDeposit, renderHousesQuote, renderSizeQuote, withUpsell,
   type AutomationSettings,
 } from "../_shared/whatsappAutomation.ts";
 import { appSecret, sendEvolutionMedia, sendEvolutionText } from "../_shared/evolutionSend.ts";
@@ -264,6 +264,15 @@ async function handleLeadMessage(lead: any, phone: string, type: string, text: s
   const pay = detectPayChoice(text);
   if (pay) {
     if (settings.closing_enabled && quoteMsg && !lead.closing_sent_at) await autoClosing(lead, phone, pay, quoteMsg.body, settings);
+    return;
+  }
+
+  // Número da casa no meio da frase ("é 866, quanto fica?"): orçamento oficial, só para o primeiro orçamento
+  // e antes do fechamento (depois disso, número na mensagem costuma ser o do endereço).
+  const inSentence = !lead.closing_sent_at && !(lead.houses ?? []).length ? houseNumberInSentence(text) : null;
+  if (inSentence && settings.auto_price_enabled && (!quoteMsg || quoteMsg.automation === "auto_price")) {
+    if (inSentence.size === 15) await autoPrice(lead, phone, inSentence.numero, quoteMsg, settings);
+    else await autoSizePrice(lead, phone, inSentence.numero, inSentence.size, quoteMsg, settings);
     return;
   }
 
