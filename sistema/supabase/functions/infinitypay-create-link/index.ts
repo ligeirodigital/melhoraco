@@ -196,6 +196,10 @@ serve(async (req) => {
     }
     if (!apiRes.ok) {
       console.error("infinitypay /links error:", apiRes.status, apiBody);
+      await logPaymentEvent(supabase, quoteId, "checkout_failed", "create_link", {
+        status: apiRes.status,
+        details: apiBody,
+      });
       return jsonResponse(
         { error: "Falha ao gerar link InfinityPay", status: apiRes.status, details: apiBody },
         502,
