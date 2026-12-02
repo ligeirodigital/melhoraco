@@ -711,10 +711,11 @@ const QuoteViewPage = () => {
                           </p>
                         </div>
                       )}
-                      {paymentTx.metadata?.paid_amount && (
+                      {(paymentTx.paid_amount ?? paymentTx.metadata?.paid_amount) && (
                         <div className="p-4 bg-slate-50 rounded-2xl">
                           <p className="text-[10px] font-black uppercase text-slate-400 tracking-widest">Valor Recebido</p>
-                          <p className="text-sm font-black text-slate-900 mt-1">{formatCurrency(paymentTx.metadata.paid_amount / 100)}</p>
+                          {/* Gravado em reais (o webhook já converte os centavos da InfinityPay). */}
+                          <p className="text-sm font-black text-slate-900 mt-1">{formatCurrency(Number(paymentTx.paid_amount ?? paymentTx.metadata.paid_amount))}</p>
                         </div>
                       )}
                       {paymentTx.metadata?.transaction_nsu && (
