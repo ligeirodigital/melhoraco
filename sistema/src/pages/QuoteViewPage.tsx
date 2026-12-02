@@ -446,7 +446,10 @@ const QuoteViewPage = () => {
             <Button 
               className="h-14 rounded-2xl gap-3 px-8 font-black bg-slate-900 text-white hover:bg-slate-800 shadow-xl hover:shadow-2xl transition-all group"
               onClick={() => {
-                const portalUrl = `${appUrl()}/p/${quote.order_token || quote.id}`;
+                // Mesmo formato da lista de orçamentos: o portal só reconhece o código do pedido ou q_<id>_<token>.
+                const portalUrl = quote.order_token
+                  ? `${appUrl()}/p/${quote.order_token}`
+                  : `${appUrl()}/p/q_${quote.id}_${quote.client_view_token}`;
                 const text = formatWhatsApp(quote, settings.data?.nubank_pix_key, settings.data?.nubank_pix_name, portalUrl);
                 navigator.clipboard.writeText(text);
                 toast.success("Texto + Link do Portal copiado!");
