@@ -37,12 +37,10 @@ describe("formatWhatsApp - 4 variações", () => {
 
     // Cliente
     expect(text).toContain("João Silva");
-    // Agrupado: 4x produto base com (151A)
-    expect(text).toContain("4x");
+    // Agrupado: um produto só com o número inteiro e a quantidade de dígitos
     expect(text).toContain("15cm");
-    expect(text).toContain("(151A)");
-    // Cada caractere preservado no agrupamento
-    expect(text).toMatch(/\(151A\)/);
+    expect(text).toContain("nº *151A* (4 dígitos)");
+    expect(text).not.toContain("4x");
     // Total
     expect(text).toContain(formatCurrency(expectedTotal));
   });

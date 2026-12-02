@@ -91,12 +91,68 @@ export function groupQuoteItems(items: any[]) {
   }, []);
 }
 
+/** Número da casa a partir dos detalhes do grupo: dígitos soltos ("2","4","5") viram "245"; números inteiros, "245, 1302". */
+export function numberFromDetails(details: string[]): string {
+  return details.every((d) => d.length === 1) ? details.join("") : details.join(", ");
+}
+
+export interface DisplayItem {
+  title: string;
+  /** Número da casa (só nos produtos de número). */
+  number: string | null;
+  quantity: number;
+  /** "3 dígitos" para números, "2 un" para o resto. */
+  quantityLabel: string;
+  unitPrice: number;
+  total: number;
+  /** Primeiro item original do grupo (foto, preço "de"). */
+  first: DisplaySourceItem;
+}
+
+export interface DisplaySourceItem {
+  product_name?: string | null;
+  quantity?: number | string | null;
+  unit_price?: number | string | null;
+  products?: { image_url?: string | null; compare_at_price?: number | null; name?: string | null } | null;
+  [key: string]: unknown;
+}
+
+interface ItemGroup { mainName: string; details: string[]; quantity: number; unitPrice: number; indices: number[] }
+
+/**
+ * Itens do jeito que o cliente entende: cada número de casa é UM produto ("Números de inox 30 cm ·
+ * nº 245 · 3 dígitos"), mesmo quando o pedido guarda um item por algarismo.
+ */
+export function displayItems(items: DisplaySourceItem[]): DisplayItem[] {
+  const indexed = (items ?? []).map((it, idx) => ({ ...it, originalIdx: idx, quantity: Number(it.quantity) || 0, unit_price: Number(it.unit_price) || 0 }));
+  return (groupQuoteItems(indexed) as ItemGroup[]).map((g) => {
+    const isNumber = /n[uú]mero/i.test(g.mainName) && g.details.length > 0;
+    const q = g.quantity;
+    return {
+      title: isNumber ? g.mainName : (g.details.length ? `${g.mainName} (${g.details.join(", ")})` : g.mainName),
+      number: isNumber ? numberFromDetails(g.details) : null,
+      quantity: q,
+      quantityLabel: isNumber ? `${q} ${q === 1 ? "dígito" : "dígitos"}` : `${q} un`,
+      unitPrice: g.unitPrice,
+      total: g.unitPrice * q,
+      first: indexed[g.indices[0]] ?? {},
+    };
+  });
+}
+
 export function formatWhatsApp(quote: FullQuote, pixKey?: string, pixName?: string, portalUrl?: string): string {
   const groupedItems = groupQuoteItems(quote.items);
 
   const itemsText = groupedItems
     .map((group) => {
       const name = smartProductName(group.mainName);
+      if (/n[uú]mero/i.test(group.mainName) && group.details.length > 0) {
+        // Um número de casa é um produto só: "Números de inox 30 cm · nº 245 (3 dígitos) R$540".
+        const product = itemCatalog(quote.items[group.indices[0]] ?? {});
+        const pct = discountPercent(group.unitPrice, product?.compare_at_price);
+        const unit = pct !== null ? `de ~${formatCurrency(product?.compare_at_price ?? 0)}~ por ${formatCurrency(group.unitPrice)} por dígito (${pct}% OFF)` : `${formatCurrency(group.unitPrice)} por dígito`;
+        return `▫️ ${name} · nº *${numberFromDetails(group.details)}* (${group.quantity} ${group.quantity === 1 ? "dígito" : "dígitos"}) ${formatCurrency(group.unitPrice * group.quantity)}\n  ${unit}`;
+      }
       const variantsText = group.details.length > 0 ? ` (${group.details.join('')})` : '';
       const totalPrice = group.unitPrice * group.quantity;
       const product = itemCatalog(quote.items[group.indices[0]] ?? {});

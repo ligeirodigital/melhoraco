@@ -16,7 +16,7 @@ import { openTrackedWhatsApp, setTrackingPageContext } from "@/lib/publicTrackin
 import { trackMetaEvent } from "@/lib/metaPixel";
 import { PublicCheckoutCard } from "@/components/PublicCheckoutCard";
 import { useMounted } from "@/hooks/useMounted";
-import { formatCurrency } from "@/lib/formatQuote";
+import { displayItems, formatCurrency } from "@/lib/formatQuote";
 import { cn } from "@/lib/utils";
 import logo from "@/assets/logo.jfif";
 import { LazyPdfButton } from "@/components/LazyPdfButton";
@@ -433,17 +433,20 @@ const QuotePortal = ({ quote: initialQuote }: { quote: PublicQuote }) => {
                     </tr>
                   </thead>
                   <tbody className="text-slate-700 divide-y divide-slate-100">
-                    {quote.quote_items?.map((item: any, i: number) => (
+                    {displayItems(quote.quote_items ?? []).map((item, i) => (
                       <tr key={i}>
                         <td className="py-4">
                           <div className="flex items-center gap-3">
-                            <ProductImage src={item.products?.image_url} name={item.product_name} className="w-10 h-10 shrink-0 rounded-md" />
-                            <span className="font-bold text-slate-900">{item.product_name}</span>
+                            <ProductImage src={item.first.products?.image_url} name={item.title} className="w-10 h-10 shrink-0 rounded-md" />
+                            <span>
+                              <span className="block font-bold text-slate-900">{item.title}</span>
+                              {item.number && <span className="block text-sm font-extrabold text-slate-700 tracking-wider">nº {item.number}</span>}
+                            </span>
                           </div>
                         </td>
-                        <td className="py-4 text-center font-mono text-sm text-slate-600">{String(item.quantity).padStart(2, '0')}</td>
-                        <td className="py-4 text-right text-sm"><CatalogPrice product={{ ...item.products, name: item.product_name }} price={item.unit_price} /></td>
-                        <td className="py-4 text-right font-bold text-slate-900">{formatCurrency(item.unit_price * item.quantity)}</td>
+                        <td className="py-4 text-center font-mono text-sm text-slate-600">{item.number ? item.quantityLabel : String(item.quantity).padStart(2, '0')}</td>
+                        <td className="py-4 text-right text-sm"><CatalogPrice product={{ ...item.first.products, name: item.first.product_name }} price={item.unitPrice} /></td>
+                        <td className="py-4 text-right font-bold text-slate-900">{formatCurrency(item.total)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -452,15 +455,16 @@ const QuotePortal = ({ quote: initialQuote }: { quote: PublicQuote }) => {
 
               {/* Mobile list */}
               <div className="md:hidden space-y-3">
-                {quote.quote_items?.map((item: any, i: number) => (
+                {displayItems(quote.quote_items ?? []).map((item, i) => (
                   <div key={i} className="p-4 bg-slate-50 rounded-lg border border-slate-100">
                     <div className="flex items-start gap-3">
-                      <ProductImage src={item.products?.image_url} name={item.product_name} className="w-12 h-12 shrink-0 rounded-md" />
+                      <ProductImage src={item.first.products?.image_url} name={item.title} className="w-12 h-12 shrink-0 rounded-md" />
                       <div className="flex-1 min-w-0">
-                        <p className="font-bold text-slate-900 leading-tight">{item.product_name}</p>
+                        <p className="font-bold text-slate-900 leading-tight">{item.title}</p>
+                        {item.number && <p className="text-sm font-extrabold text-slate-700 tracking-wider">nº {item.number} · {item.quantityLabel}</p>}
                         <div className="flex justify-between items-baseline mt-2 text-sm">
-                          <div><span className="text-muted-foreground">{item.quantity} ×</span><CatalogPrice product={{ ...item.products, name: item.product_name }} price={item.unit_price} /></div>
-                          <span className="font-bold text-slate-900">{formatCurrency(item.unit_price * item.quantity)}</span>
+                          <div><span className="text-muted-foreground">{item.quantity} ×</span><CatalogPrice product={{ ...item.first.products, name: item.first.product_name }} price={item.unitPrice} /></div>
+                          <span className="font-bold text-slate-900">{formatCurrency(item.total)}</span>
                         </div>
                       </div>
                     </div>

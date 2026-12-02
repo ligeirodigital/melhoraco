@@ -6,9 +6,10 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Trash2, ArrowLeft, Save, Loader2, User, MapPin, Calendar, Truck, CheckCircle, Plus, CreditCard, EyeOff, Eye, Zap, Copy, Check } from "lucide-react";
 import { toast } from "sonner";
-import { formatCurrency, groupQuoteItems, parsePaymentMethod } from "@/lib/formatQuote";
+import { formatCurrency, groupQuoteItems, numberFromDetails, parsePaymentMethod } from "@/lib/formatQuote";
 import { cn } from "@/lib/utils";
 import { NumberingQuickEntry } from "@/components/quote/NumberingQuickEntry";
+import { HouseNumberEntry } from "@/components/quote/HouseNumberEntry";
 import { LEAD_ORIGINS } from "@/lib/attribution";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { confirmAction } from "@/lib/confirmAction";
@@ -213,8 +214,8 @@ export default function QuoteForm({
     }
   };
 
-  const addItem = (p: DbProduct, variant?: any) => {
-    const itemName = variant ? `${p.name} (${variant.name})` : p.name;
+  const addItem = (p: DbProduct, variant?: any, override?: { name: string; quantity: number }) => {
+    const itemName = override?.name ?? (variant ? `${p.name} (${variant.name})` : p.name);
     const basePrice = Number(p.price) || 0;
     const adjPrice = variant ? Number(variant.price_adjustment) || 0 : 0;
     const itemPrice = basePrice + adjPrice;
@@ -230,7 +231,7 @@ export default function QuoteForm({
       name: itemName, 
       price: itemPrice, 
       originalPrice: itemPrice,
-      quantity: 1, 
+      quantity: override?.quantity ?? 1, 
       cost: Number(p.cost) || 0,
       discount: 0,
       discountType: "fixed"
@@ -937,7 +938,7 @@ export default function QuoteForm({
                               <p className="font-black text-slate-900 leading-tight">
                                 {group.mainName}
                                 {group.details.length > 0 && (
-                                  <span className="text-primary ml-2 font-black">({group.details.join('')})</span>
+                                  <span className="text-primary ml-2 font-black">nº {numberFromDetails(group.details)} · {group.quantity} {group.quantity === 1 ? "dígito" : "dígitos"}</span>
                                 )}
                               </p>
                               <div className="flex flex-col">
@@ -1197,13 +1198,15 @@ export default function QuoteForm({
                      </div>
 
                      
-                      {p.variants && p.variants.length > 0 && /15\s*cm/i.test(p.name) && (
+                      {p.variants && p.variants.length > 0 && /15\s*cm/i.test(p.name) ? (
                         <NumberingQuickEntry
                           variants={p.variants as any}
                           madeToOrder={p.made_to_order}
                           onAdd={(v) => addItem(p, v)}
                         />
-                      )}
+                      ) : /n[uú]mero/i.test(p.name) ? (
+                        <HouseNumberEntry onAdd={(numero) => addItem(p, undefined, { name: `${p.name} (${numero})`, quantity: numero.length })} />
+                      ) : null}
 
                       {false && p.variants && p.variants.length > 0 && (
                         <div className="pl-4 space-y-1">

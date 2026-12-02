@@ -526,11 +526,12 @@ export function renderHousesQuote(template: string, houses: string[], unit: numb
   return fillLines(lines.join("\n"), vars, ["digitos", "de", "total", "economia", "parcela", "total_20", "total_instalacao"]);
 }
 
-/** Itens do orçamento no padrão do sistema: um item por algarismo, "Números de inox 15 cm (7)". */
+/**
+ * Itens do orçamento: cada casa é UM item com o número inteiro, "Números de inox 15 cm (1100)" × 4 dígitos
+ * (preço por dígito). Assim o orçamento, o PDF e a página do cliente mostram um produto por número.
+ */
 export function digitItems(houses: string[], productName: string): Array<{ name: string; quantity: number }> {
-  const count = new Map<string, number>();
-  for (const ch of houses.join("")) count.set(ch, (count.get(ch) ?? 0) + 1);
-  return [...count.entries()].map(([ch, quantity]) => ({ name: `${productName} (${ch})`, quantity }));
+  return houses.map((h) => ({ name: `${productName} (${h})`, quantity: h.length }));
 }
 
 /** "R$1.080" → 1080; "R$78,67" → 78.67. */

@@ -218,10 +218,10 @@ describe("robô v2", () => {
       "Casa 245 · 3 dígitos · 15cm inox\nCasa 1302 · 4 dígitos · 15cm inox\n\nDe R$630 ➜ por *R$413*\n7 dígitos no total",
     );
   });
-  it("itens por algarismo, somando repetidos", () => {
-    expect(digitItems(["1100"], "Números de inox 15 cm")).toEqual([
-      { name: "Números de inox 15 cm (1)", quantity: 2 },
-      { name: "Números de inox 15 cm (0)", quantity: 2 },
+  it("um item por casa, com o número inteiro", () => {
+    expect(digitItems(["1100", "7"], "Números de inox 15 cm")).toEqual([
+      { name: "Números de inox 15 cm (1100)", quantity: 4 },
+      { name: "Números de inox 15 cm (7)", quantity: 1 },
     ]);
   });
 });

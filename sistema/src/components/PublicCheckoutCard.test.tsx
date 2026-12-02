@@ -9,12 +9,17 @@ vi.mock("@/lib/reportError", () => ({ reportError: vi.fn() }));
 const base = { id: "q1", client_view_token: "tok", delivery_address: null, installation_fee: 0, quote_items: [{ product_name: "Números de inox 15 cm" }] };
 beforeEach(() => { vi.clearAllMocks(); rpc.mockResolvedValue({ data: { ok: true }, error: null }); });
 
-it("sem endereço, pede o endereço e só paga depois de salvar", async () => {
+it("sem endereço, pergunta entrega ou retirada, pede o endereço e só paga depois de salvar", async () => {
   const onPayNow = vi.fn(); const onUpdated = vi.fn();
   render(<PublicCheckoutCard quote={base} total={177} onUpdated={onUpdated} onPayNow={onPayNow} onPayOnDelivery={vi.fn()} />);
+  expect(screen.queryByLabelText("Rua")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: /Pagar agora/ }));
-  await waitFor(() => expect(rpc).not.toHaveBeenCalled());
+  await waitFor(() => expect(rpc).not.toHaveBeenCalledWith("update_public_quote_checkout", expect.anything()));
   expect(onPayNow).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("radio", { name: /Entrega/ }));
+  expect(rpc).not.toHaveBeenCalledWith("update_public_quote_checkout", expect.anything());
+  fireEvent.click(screen.getByRole("button", { name: /Pagar agora/ }));
+  await waitFor(() => expect(onPayNow).not.toHaveBeenCalled());
   fireEvent.change(screen.getByLabelText("Rua"), { target: { value: "Rua A" } });
   fireEvent.change(screen.getByLabelText("Número"), { target: { value: "10" } });
   fireEvent.click(screen.getByRole("button", { name: /Pagar agora/ }));
@@ -37,4 +42,32 @@ it("20/30 cm não oferece pagar na entrega", () => {
   render(<PublicCheckoutCard quote={{ ...base, delivery_address: "Rua B 2", quote_items: [{ product_name: "Números de inox 20 cm" }] }} total={240} onUpdated={vi.fn()} onPayNow={vi.fn()} onPayOnDelivery={vi.fn()} />);
   expect(screen.queryByRole("button", { name: /pagar na entrega/i })).toBeNull();
   expect(screen.getByText(/sob encomenda/)).toBeInTheDocument();
+});
+
+it("retirada: grava a escolha e paga sem endereço", async () => {
+  const onPayNow = vi.fn(); const onUpdated = vi.fn();
+  render(<PublicCheckoutCard quote={base} total={177} onUpdated={onUpdated} onPayNow={onPayNow} onPayOnDelivery={vi.fn()} />);
+  fireEvent.click(screen.getByRole("radio", { name: /Retirada/ }));
+  await waitFor(() => expect(rpc).toHaveBeenCalledWith("update_public_quote_checkout", expect.objectContaining({ p_delivery_type: "retirada" })));
+  expect(screen.queryByLabelText("Rua")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /Pagar agora/ }));
+  await waitFor(() => expect(onPayNow).toHaveBeenCalled());
+});
+
+it("pedido já marcado como retirada pela equipe vem escolhido", () => {
+  render(<PublicCheckoutCard quote={{ ...base, delivery_type: "retirada" }} total={177} onUpdated={vi.fn()} onPayNow={vi.fn()} onPayOnDelivery={vi.fn()} />);
+  expect(screen.getByRole("radio", { name: /Retirada/ })).toHaveAttribute("aria-checked", "true");
+});
+
+it("sem instalação, oferece os acessórios e adiciona com um toque", async () => {
+  rpc.mockImplementation(async (fn: string) => fn === "get_public_accessories"
+    ? { data: [{ id: "a1", name: "Bisnaguinha de silicone", price: 15, in_quote: false }], error: null }
+    : { data: { ok: true }, error: null });
+  const onUpdated = vi.fn();
+  render(<PublicCheckoutCard quote={{ ...base, delivery_address: "Rua B 2" }} total={177} onUpdated={onUpdated} onPayNow={vi.fn()} onPayOnDelivery={vi.fn()} />);
+  const sw = await screen.findByRole("switch", { name: /Bisnaguinha/ });
+  fireEvent.click(sw);
+  await waitFor(() => expect(rpc).toHaveBeenCalledWith("toggle_public_quote_accessory", expect.objectContaining({ p_product_id: "a1", p_on: true })));
+  await waitFor(() => expect(onUpdated).toHaveBeenCalled());
+  expect(screen.getByRole("switch", { name: /Bisnaguinha/ })).toHaveAttribute("aria-checked", "true");
 });
