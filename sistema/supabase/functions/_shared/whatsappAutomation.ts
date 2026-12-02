@@ -53,6 +53,8 @@ export interface AutomationSettings {
   status_delivered_text: string;
   deposit_enabled: boolean;
   deposit_text: string;
+  preview_enabled: boolean;
+  preview_text: string;
 }
 
 /** Marca da mensagem de orçamento copiada da página /interno. */

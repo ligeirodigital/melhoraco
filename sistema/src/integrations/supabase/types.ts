@@ -1832,6 +1832,8 @@ export type Database = {
       }
       whatsapp_automation: {
         Row: {
+          preview_enabled: boolean
+          preview_text: string
           site_followup_enabled: boolean
           site_followup_text: string
           waiting_alert_enabled: boolean
@@ -1889,6 +1891,8 @@ export type Database = {
           updated_by: string | null
         }
         Insert: {
+          preview_enabled?: boolean
+          preview_text?: string
           site_followup_enabled?: boolean
           site_followup_text?: string
           waiting_alert_enabled?: boolean
@@ -1946,6 +1950,8 @@ export type Database = {
           updated_by?: string | null
         }
         Update: {
+          preview_enabled?: boolean
+          preview_text?: string
           site_followup_enabled?: boolean
           site_followup_text?: string
           waiting_alert_enabled?: boolean
