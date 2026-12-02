@@ -12,7 +12,7 @@ import { appSecret, sendEvolutionMedia, sendEvolutionText } from "../_shared/evo
 import { transcribeWhatsAppAudio } from "../_shared/audioTranscription.ts";
 import { previewUrl, renderPreviewCaption } from "../_shared/fachadaUrl.ts";
 import {
-  detectShippingChoice, isLocalCity, lookupCep, packageFor, parseCep, quoteMelhorEnvio, renderShippingChoice, renderShippingQuote,
+  addressDetails, detectShippingChoice, formatAddress, isLocalCity, lookupCep, packageFor, parseCep, quoteMelhorEnvio, renderShippingChoice, renderShippingQuote,
   sizeFromItems, type ShippingOption, type ShippingSettings,
 } from "../_shared/frete.ts";
 
@@ -254,6 +254,18 @@ async function handleLeadMessage(lead: any, phone: string, type: string, text: s
     return;
   }
 
+  // Depois do fechamento: CEP vira endereço no pedido; a resposta seguinte traz número e referência.
+  if (lead.closing_sent_at && settings.address_enabled && lead.quote_id) {
+    const cep = !lead.address_asked_at ? parseCep(text) : null;
+    if (cep && await addressFromCep(lead, phone, cep, settings)) return;
+    const recent = lead.address_asked_at && !lead.address_done_at && Date.now() - Date.parse(lead.address_asked_at) < 24 * 3_600_000;
+    const details = recent ? addressDetails(text) : null;
+    if (details) {
+      await saveAddressDetails(lead, phone, details, settings);
+      return;
+    }
+  }
+
   const sized = parseSizedHouse(text);
   if (sized) {
     if (settings.auto_price_enabled) await autoSizePrice(lead, phone, sized.numero, sized.size, quoteMsg, settings);
@@ -426,6 +438,41 @@ async function shippingChoice(lead: any, phone: string, service: "pac" | "sedex"
   // Marcado como orçamento do robô: "pix"/"cartão" em seguida fecham com o total já com frete.
   const sent = await sendEvolutionText(sql, phone, body, { automation: "auto_price", shipping: option.service });
   if (sent.ok) await sql`update melhoraco.whatsapp_leads set shipping_choice = ${service} where contact_phone = ${phone}`;
+}
+
+/** CEP depois do fechamento: preenche rua, bairro e cidade no pedido (se ainda vazio) e pede número e referência. */
+async function addressFromCep(lead: any, phone: string, cep: string, settings: AutomationSettings): Promise<boolean> {
+  const [quote] = await sql`select delivery_address, client_id from melhoraco.quotes where id = ${lead.quote_id}`;
+  if (!quote || (quote.delivery_address ?? "").trim()) return false; // atendente já anotou
+  const place = await lookupCep(cep);
+  if (!place) return false;
+  const endereco = formatAddress(place, cep);
+  await sql`update melhoraco.quotes set delivery_address = ${endereco}, updated_at = now() where id = ${lead.quote_id}`;
+  if (quote.client_id) {
+    await sql`update melhoraco.clients set cep = ${cep}, address = coalesce(nullif(address, ''), ${endereco.split(" – CEP")[0]}), updated_at = now()
+              where id = ${quote.client_id}`;
+  }
+  await new Promise((r) => setTimeout(r, 2500));
+  const body = settings.address_reply_text.replace(/\{endereco\}/g, () => endereco);
+  const sent = await sendEvolutionText(sql, phone, body, { automation: "address", cep });
+  if (sent.ok) await sql`update melhoraco.whatsapp_leads set address_asked_at = now() where contact_phone = ${phone}`;
+  return true;
+}
+
+/** Número e referência depois do endereço pelo CEP: completa o pedido e o cadastro e confirma. */
+async function saveAddressDetails(lead: any, phone: string, d: { number: string; reference: string }, settings: AutomationSettings) {
+  const extra = `, nº ${d.number}${d.reference ? ` (${d.reference})` : ""}`;
+  const [quote] = await sql`
+    update melhoraco.quotes set delivery_address = regexp_replace(coalesce(delivery_address, ''), ' – CEP', ${extra + " – CEP"}), updated_at = now()
+    where id = ${lead.quote_id} returning client_id`;
+  if (quote?.client_id) {
+    await sql`update melhoraco.clients set address_number = ${d.number}, address_complement = ${d.reference || null}, updated_at = now()
+              where id = ${quote.client_id}`;
+  }
+  await sql`update melhoraco.whatsapp_leads set address_done_at = now() where contact_phone = ${phone}`;
+  if (!settings.address_done_text?.trim()) return;
+  await new Promise((r) => setTimeout(r, 2000));
+  await sendEvolutionText(sql, phone, settings.address_done_text, { automation: "address_done" });
 }
 
 /** Link curto de pagamento do orçamento (total ou sinal de 50%). */

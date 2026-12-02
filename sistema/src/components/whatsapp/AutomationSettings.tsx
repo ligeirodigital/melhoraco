@@ -151,6 +151,7 @@ export function AutomationSettings() {
         <Toggle label="Orçamento automático" hint="Cada lead novo vira cliente + orçamento pendente no sistema." checked={form.auto_quote_enabled} onChange={(v) => set("auto_quote_enabled", v)} disabled={ro} />
         <Toggle label="Orçamento na hora" hint="Lead respondeu com o número da casa: manda o orçamento de 15cm calculado." checked={form.auto_price_enabled} onChange={(v) => set("auto_price_enabled", v)} disabled={ro} />
         <Toggle label="Prévia da fachada" hint="Logo depois do orçamento automático, manda uma foto com o número do cliente em inox." checked={form.preview_enabled} onChange={(v) => set("preview_enabled", v)} disabled={ro} />
+        <Toggle label="Endereço pelo CEP" hint="Depois do fechamento, o cliente manda o CEP: o robô preenche rua, bairro e cidade no pedido e pede número e referência." checked={form.address_enabled} onChange={(v) => set("address_enabled", v)} disabled={ro} />
         <Toggle label="Respostas de dúvidas" hint="Pagar na entrega, endereço, confiável, preto, instalação… com os textos do roteiro." checked={form.faq_enabled} onChange={(v) => set("faq_enabled", v)} disabled={ro} />
         <Toggle label="Fechamento Pix/cartão" hint="Cliente responde pix ou cartão depois do orçamento: manda a chave ou o link da InfinityPay." checked={form.closing_enabled} onChange={(v) => set("closing_enabled", v)} disabled={ro} />
         <Toggle label="Mais de uma casa" hint="Outro número da casa depois do orçamento soma no mesmo orçamento (mesmo número: nada)." checked={form.multi_house_enabled} onChange={(v) => set("multi_house_enabled", v)} disabled={ro} />
@@ -274,6 +275,8 @@ export function AutomationSettings() {
             <img src={fachadaExampleUrl} alt="Exemplo da prévia da fachada com o número 742" className="w-full h-auto" loading="lazy" />
           </a>
         </div>
+        <Message label="Endereço pelo CEP" hint="{endereco} (rua, bairro, cidade e CEP). Peça o número e a referência." value={form.address_reply_text} onChange={(v) => set("address_reply_text", v)} disabled={ro} />
+        <Message label="Depois do número e referência" hint="Deixe vazio para não responder." value={form.address_done_text} onChange={(v) => set("address_done_text", v)} disabled={ro} />
         <Message label="Oferta de sinal (vai junto da resposta de pagar na entrega)" hint="{sinal}, {restante} e {link} (link de 50%)." value={form.deposit_text} onChange={(v) => set("deposit_text", v)} disabled={ro} />
       </section>
 

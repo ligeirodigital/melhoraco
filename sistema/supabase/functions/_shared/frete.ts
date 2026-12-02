@@ -124,14 +124,50 @@ export function parseMelhorEnvio(body: unknown, extraFee: number): ShippingOptio
   return out.sort((a, b) => a.price - b.price);
 }
 
+// ---------- Endereço pelo CEP (depois do fechamento) ----------
+
+export interface CepAddress {
+  city: string;
+  uf: string;
+  street?: string;
+  district?: string;
+}
+
+/** "Rua X, Bairro Y – Fortaleza/CE – CEP 60330-878" (cidades de CEP único ficam sem rua e bairro). */
+export function formatAddress(a: CepAddress, cep: string): string {
+  const parts = [a.street, a.district].filter((p) => p && p.trim());
+  const cepFmt = cep.length === 8 ? `${cep.slice(0, 5)}-${cep.slice(5)}` : cep;
+  return `${parts.length ? `${parts.join(", ")} – ` : ""}${a.city}/${a.uf} – CEP ${cepFmt}`;
+}
+
+/**
+ * Número da casa e referência na resposta ("nº 120, perto da padaria", "casa 45 B", "120").
+ * null quando não há número (ex.: "ok", "obrigado") ou parece outra coisa (CEP, telefone).
+ */
+export function addressDetails(text: string | null | undefined): { number: string; reference: string } | null {
+  const raw = (text ?? "").trim();
+  if (!raw || raw.length > 200) return null;
+  if (/\d{5}-?\d{3}|\d{8,}/.test(raw.replace(/[\s.()]/g, ""))) return null; // CEP ou telefone
+  const m = raw.match(/(?:n[º°o.]?\s*|n[uú]mero\s*|casa\s*)?(\d{1,5})\s?([a-z])?(?![\w])/i);
+  if (!m) return null;
+  const number = (m[1] + (m[2] && !/^[eaoh]$/i.test(m[2]) ? m[2].toUpperCase() : "")).trim();
+  const reference = raw.replace(m[0], " ").replace(/^[\s,.;:-]+|[\s,.;:-]+$/g, "").replace(/\s{2,}/g, " ");
+  return { number, reference };
+}
+
 // ---------- Rede ----------
 
-export async function lookupCep(cep: string): Promise<{ city: string; uf: string } | null> {
+export async function lookupCep(cep: string): Promise<CepAddress | null> {
   try {
     const res = await fetch(`https://viacep.com.br/ws/${cep}/json/`);
     const out = await res.json().catch(() => ({}));
     if (!res.ok || out?.erro || !out?.localidade) return null;
-    return { city: String(out.localidade), uf: String(out.uf) };
+    return {
+      city: String(out.localidade),
+      uf: String(out.uf),
+      street: String(out.logradouro ?? "").trim(),
+      district: String(out.bairro ?? "").trim(),
+    };
   } catch {
     return null;
   }
