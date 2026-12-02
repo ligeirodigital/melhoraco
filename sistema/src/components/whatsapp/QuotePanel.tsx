@@ -13,10 +13,9 @@ import { createPaymentLink } from "@/lib/payments";
 import { calcQuoteTotal, resolveItemName } from "@/lib/quoteCalculations";
 import { reportError, toErrorMessage } from "@/lib/reportError";
 import { formatWaPhone } from "@/lib/whatsappInbox";
-import { brlShort as brl, cardClosingMessage, pixClosingMessage, pixLinkClosingMessage } from "@/lib/whatsappClosing";
+import { brlShort as brl, cardClosingMessage, pixLinkClosingMessage } from "@/lib/whatsappClosing";
 import { cn } from "@/lib/utils";
 
-const PIX_KEY = "85992753337";
 
 interface PanelQuote {
   id: string;
@@ -109,17 +108,12 @@ export function QuotePanel({
   const sendPix = async () => {
     setBusy("pix");
     try {
-      // Pix pelo link (taxa zero, confirmação automática); se o link falhar, vai a chave do celular.
-      let link: string | null = null;
-      if (user) {
-        try {
-          const created = await createPaymentLink({ quoteId: q.id, userId: user.id, amount: total, provider: "infinitypay", clientName });
-          link = ("short_url" in created && created.short_url) || created.payment_link || null;
-        } catch (e) {
-          reportError(e, { scope: "whatsapp/pix-link", silent: true });
-        }
-      }
-      await onSend(link ? pixLinkClosingMessage(total, link) : pixClosingMessage(total));
+      // Pix sempre pelo link da InfinityPay: taxa zero e o pedido vira "Pago" sozinho (sem chave do celular).
+      if (!user) return;
+      const created = await createPaymentLink({ quoteId: q.id, userId: user.id, amount: total, provider: "infinitypay", clientName });
+      const link = ("short_url" in created && created.short_url) || created.payment_link || null;
+      if (!link) throw new Error("Não foi possível gerar o link de pagamento");
+      await onSend(pixLinkClosingMessage(total, link));
     } catch (e) {
       toast.error(toErrorMessage(e, "Não foi possível enviar"));
     } finally {

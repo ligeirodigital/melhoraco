@@ -1830,6 +1830,80 @@ export type Database = {
         Update: { id?: number; card_fee_1x?: number; card_fee_2x?: number; card_fee_3x?: number; updated_at?: string }
         Relationships: []
       }
+      pix_receipts: {
+        Row: {
+          amount: number | null
+          bank: string | null
+          contact_phone: string
+          created_at: string
+          decided_at: string | null
+          decided_by: string | null
+          expected_total: number | null
+          id: string
+          matches_receiver: boolean | null
+          matches_total: boolean | null
+          paid_at_text: string | null
+          payer: string | null
+          quote_id: string
+          receiver: string | null
+          receiver_key: string | null
+          status: string
+          storage_path: string | null
+          txid: string | null
+          wa_message_id: string | null
+        }
+        Insert: {
+          amount?: number | null
+          bank?: string | null
+          contact_phone: string
+          created_at?: string
+          decided_at?: string | null
+          decided_by?: string | null
+          expected_total?: number | null
+          id?: string
+          matches_receiver?: boolean | null
+          matches_total?: boolean | null
+          paid_at_text?: string | null
+          payer?: string | null
+          quote_id: string
+          receiver?: string | null
+          receiver_key?: string | null
+          status?: string
+          storage_path?: string | null
+          txid?: string | null
+          wa_message_id?: string | null
+        }
+        Update: {
+          amount?: number | null
+          bank?: string | null
+          contact_phone?: string
+          created_at?: string
+          decided_at?: string | null
+          decided_by?: string | null
+          expected_total?: number | null
+          id?: string
+          matches_receiver?: boolean | null
+          matches_total?: boolean | null
+          paid_at_text?: string | null
+          payer?: string | null
+          quote_id?: string
+          receiver?: string | null
+          receiver_key?: string | null
+          status?: string
+          storage_path?: string | null
+          txid?: string | null
+          wa_message_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "pix_receipts_quote_id_fkey"
+            columns: ["quote_id"]
+            isOneToOne: false
+            referencedRelation: "quotes"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       shipping_settings: {
         Row: {
           boxes: Json
@@ -1865,6 +1939,8 @@ export type Database = {
       }
       whatsapp_automation: {
         Row: {
+          pix_receipt_enabled: boolean
+          pix_receipt_reply_text: string
           address_done_text: string
           address_enabled: boolean
           address_reply_text: string
@@ -1927,6 +2003,8 @@ export type Database = {
           updated_by: string | null
         }
         Insert: {
+          pix_receipt_enabled?: boolean
+          pix_receipt_reply_text?: string
           address_done_text?: string
           address_enabled?: boolean
           address_reply_text?: string
@@ -1989,6 +2067,8 @@ export type Database = {
           updated_by?: string | null
         }
         Update: {
+          pix_receipt_enabled?: boolean
+          pix_receipt_reply_text?: string
           address_done_text?: string
           address_enabled?: boolean
           address_reply_text?: string
@@ -2212,6 +2292,7 @@ export type Database = {
       sales_goal_summary: { Args: Record<PropertyKey, never>; Returns: Json }
       sales_funnel: { Args: { p_days?: number }; Returns: Json }
       order_profit: { Args: { p_month?: string }; Returns: Json }
+      decide_pix_receipt: { Args: { p_id: string; p_ok: boolean }; Returns: string }
       set_shipping_token: { Args: { p_token: string }; Returns: boolean }
       shipping_token_set: { Args: never; Returns: boolean }
       production_close_old: { Args: { p_ids: string[] }; Returns: number }
