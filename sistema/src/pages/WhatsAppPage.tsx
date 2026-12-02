@@ -10,7 +10,7 @@ import { MainLayout } from "@/components/MainLayout";
 import { ActionList } from "@/components/whatsapp/ActionList";
 import { AutomationSettings } from "@/components/whatsapp/AutomationSettings";
 import { CustomerPhotos } from "@/components/whatsapp/CustomerPhotos";
-import { ConnectionPanel, useWhatsappConnection } from "@/components/whatsapp/ConnectionPanel";
+import { ConnectionPanel, isHealthy, useWhatsappConnection } from "@/components/whatsapp/ConnectionPanel";
 import { QuotePanel } from "@/components/whatsapp/QuotePanel";
 import { RobotDashboard } from "@/components/whatsapp/RobotDashboard";
 import { Button } from "@/components/ui/button";
@@ -361,7 +361,9 @@ export default function WhatsAppPage() {
   const [searchParams] = useSearchParams();
   // Vindo do CRM (?phone=55...): abre direto a conversa do cliente.
   const [selected, setSelected] = useState<string | null>(() => searchParams.get("phone"));
-  const [tab, setTab] = useState<"conversas" | "hoje" | "resultados" | "fotos" | "automacao" | "conexao">("conversas");
+  const [tab, setTab] = useState<"conversas" | "hoje" | "resultados" | "fotos" | "automacao" | "conexao">(
+    () => (searchParams.get("tab") === "conexao" ? "conexao" : "conversas"),
+  );
   const [filter, setFilter] = useState<InboxFilter>(() => (searchParams.get("phone") ? "todas" : "nao_respondidas"));
   const [search, setSearch] = useState("");
 
@@ -473,7 +475,7 @@ export default function WhatsAppPage() {
   const canSend = providerName === "evolution" ? true : isAdmin ? !!config.data?.hasToken : true;
 
   const connection = useWhatsappConnection(isAdmin && providerName === "evolution");
-  const disconnected = !!connection.data && connection.data.state !== "open" && connection.data.state !== "unknown";
+  const disconnected = !!connection.data && connection.data.state !== "unknown" && !isHealthy(connection.data);
 
   const showList = !isMobile || !current;
   const showThread = !!current && (!isMobile || !!selected);

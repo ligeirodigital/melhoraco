@@ -60,8 +60,12 @@ async function status(cfg: Evo) {
   const live = await evo(cfg, "GET", `/instance/connectionState/${encodeURIComponent(cfg.instance)}`);
   const state = live.ok ? live.out?.instance?.state ?? inst.connectionStatus : inst.connectionStatus;
   const [last] = await sql`select max(sent_at) as at from melhoraco.whatsapp_messages where direction = 'in'`;
+  // Vigia (whatsapp_watchdog_check): "open" na Evolution não garante que está recebendo.
+  const [watch] = await sql`select status, reason, since from melhoraco.whatsapp_watchdog where id = 1`;
   return {
     state,
+    receiving: !watch || watch.status === "ok",
+    watchdog: watch ? { status: watch.status, reason: watch.reason, since: watch.since } : null,
     number: inst.number ?? null,
     profileName: inst.profileName ?? null,
     disconnectedAt: inst.disconnectionAt ?? null,
@@ -124,9 +128,18 @@ Deno.serve(async (req) => {
       const del = await evo(cfg, "DELETE", `/instance/delete/${inst}`);
       if (!del.ok && del.status !== 404) return json({ error: errMsg(del.out, `Erro ${del.status} ao apagar`) }, 502);
       await new Promise((r) => setTimeout(r, 2000));
-      const created = await evo(cfg, "POST", "/instance/create", { instanceName: instance, integration: "WHATSAPP-BAILEYS", qrcode: true });
+      // Com o número, a Evolution já devolve o código de 8 letras ("Conectar com número de telefone").
+      const number = String(body.number ?? "").replace(/\D/g, "");
+      const created = await evo(cfg, "POST", "/instance/create", {
+        instanceName: instance, integration: "WHATSAPP-BAILEYS", qrcode: true, ...(number.length >= 12 ? { number } : {}),
+      });
       if (!created.ok) return json({ error: errMsg(created.out, `Erro ${created.status} ao criar`) }, 502);
-      return json({ ok: true, qr: typeof created.out?.qrcode?.base64 === "string" ? created.out.qrcode.base64 : null });
+      await sql`update melhoraco.whatsapp_watchdog set status = 'ok', reason = null, since = null, alerted_at = null where id = 1`;
+      return json({
+        ok: true,
+        qr: typeof created.out?.qrcode?.base64 === "string" ? created.out.qrcode.base64 : null,
+        code: created.out?.qrcode?.pairingCode ?? null,
+      });
     }
 
     default:
