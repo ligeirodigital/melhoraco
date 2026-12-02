@@ -5,7 +5,8 @@
 // unpaid_quote (orçamento do site sem pagamento há 2h -> administradores e equipe, com o
 // WhatsApp do cliente já com a mensagem e o link do orçamento),
 // daily_summary (fim do dia, pelo pg_cron: meta do mês e números de hoje -> administradores),
-// waiting_customers (cliente esperando resposta no WhatsApp há N min -> administradores e equipe).
+// waiting_customers (cliente esperando resposta no WhatsApp há N min -> administradores e equipe),
+// whatsapp_status (vigia: WhatsApp do sistema parou de receber ou voltou -> administradores).
 import webpush from "npm:web-push@3.6.7";
 import { createClient } from "npm:@supabase/supabase-js@2.57.4";
 
@@ -128,6 +129,18 @@ Deno.serve(async (req) => {
       url: body.phone ? `/sistema/whatsapp?phone=${encodeURIComponent(String(body.phone))}` : "/sistema/whatsapp",
       tag: "waiting-customers",
     };
+  } else if (kind === "whatsapp_status") {
+    // Vigia do WhatsApp (melhoraco.whatsapp_watchdog_check): caiu/travou ou voltou -> administradores.
+    const { data: admins } = await db.from("user_roles").select("user_id").eq("role", "admin");
+    userIds = (admins ?? []).map((a: { user_id: string }) => a.user_id);
+    message = body.down
+      ? {
+        title: "⚠️ WhatsApp do sistema parou de receber",
+        body: `${body.reason ? `${String(body.reason)}. ` : ""}O robô está parado. Toque para reconectar pela aba Conexão.`,
+        url: "/sistema/whatsapp?tab=conexao",
+        tag: "whatsapp-status",
+      }
+      : { title: "✅ WhatsApp do sistema voltou", body: "As mensagens voltaram a chegar e o robô está respondendo.", url: "/sistema/whatsapp", tag: "whatsapp-status" };
   } else {
     return json({ ok: false, reason: "invalid_kind" }, 400);
   }

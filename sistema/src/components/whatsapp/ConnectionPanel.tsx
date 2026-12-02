@@ -16,8 +16,14 @@ export interface ConnectionStatus {
   disconnectedAt?: string | null;
   disconnectionCode?: number | null;
   lastMessageAt?: string | null;
+  /** false quando o vigia percebeu que, mesmo "conectado", nada está chegando. */
+  receiving?: boolean;
+  watchdog?: { status: string; reason: string | null; since: string | null } | null;
   error?: string;
 }
+
+/** Conectado e recebendo de verdade (o estado "open" sozinho não garante). */
+export const isHealthy = (s?: ConnectionStatus | null) => s?.state === "open" && s.receiving !== false;
 
 /** Chama a função de conexão do WhatsApp (só admin). */
 export async function whatsappConnection<T = Record<string, unknown>>(action: string, extra: Record<string, unknown> = {}): Promise<T> {
@@ -38,7 +44,7 @@ export function useWhatsappConnection(enabled: boolean) {
     queryKey: ["whatsapp-connection"],
     queryFn: () => whatsappConnection<ConnectionStatus>("status"),
     enabled,
-    refetchInterval: (q) => (q.state.data?.state === "open" ? 60_000 : 10_000),
+    refetchInterval: (q) => (isHealthy(q.state.data) ? 60_000 : 10_000),
     retry: 1,
   });
 }
@@ -49,7 +55,8 @@ const ago = (iso?: string | null) => (iso ? formatDistanceToNowStrict(new Date(i
 export function ConnectionPanel() {
   const qc = useQueryClient();
   const status = useWhatsappConnection(true);
-  const connected = status.data?.state === "open";
+  const connected = isHealthy(status.data);
+  const zombie = status.data?.state === "open" && status.data.receiving === false;
   const [qr, setQr] = useState<string | null>(null);
   const [qrWaiting, setQrWaiting] = useState(false);
   const [pairing, setPairing] = useState<string | null>(null);
@@ -78,15 +85,16 @@ export function ConnectionPanel() {
 
   // Desconectado: busca o QR e renova a cada 20s (o WhatsApp troca o código a cada ~20–40s).
   useEffect(() => {
-    if (!status.data || connected) {
+    if (!status.data || connected || zombie) {
       setQr(null);
-      setPairing(null);
+      if (connected) setPairing(null);
       return;
     }
+    if (pairing) return; // código de telefone na tela: pedir QR de novo poderia invalidar o código
     loadQr();
     const id = setInterval(loadQr, 20_000);
     return () => clearInterval(id);
-  }, [status.data, connected, loadQr]);
+  }, [status.data, connected, zombie, pairing, loadQr]);
 
   const run = async (action: string, label: string, extra?: Record<string, unknown>) => {
     setBusy(action);
@@ -98,6 +106,7 @@ export function ConnectionPanel() {
       } else {
         toast.success(label);
         if (out.qr) setQr(out.qr);
+        if (out.code) setPairing(out.code);
         setTimeout(loadQr, 4000);
       }
       qc.invalidateQueries({ queryKey: ["whatsapp-connection"] });
@@ -109,8 +118,8 @@ export function ConnectionPanel() {
   };
 
   const reset = () => {
-    if (!window.confirm("Recriar a conexão apaga a sessão atual do WhatsApp no servidor e gera um QR novo. O histórico de conversas do sistema não se perde. Continuar?")) return;
-    run("reset", "Conexão recriada. Leia o QR code novo.");
+    if (!window.confirm("Recriar a conexão apaga a sessão atual do WhatsApp no servidor e gera um código novo. O histórico de conversas do sistema não se perde. Continuar?")) return;
+    run("reset", "Conexão recriada. Digite o código no WhatsApp ou leia o QR.", { number });
   };
 
   if (status.isLoading) {
@@ -126,7 +135,8 @@ export function ConnectionPanel() {
       <section className={`rounded-2xl border p-5 flex items-start gap-4 ${connected ? "bg-emerald-50 border-emerald-200" : "bg-amber-50 border-amber-200"}`}>
         {connected ? <CheckCircle2 className="w-8 h-8 text-emerald-600 shrink-0" /> : <WifiOff className="w-8 h-8 text-amber-600 shrink-0" />}
         <div className="space-y-1 text-sm">
-          <p className="text-lg font-black">{connected ? "WhatsApp conectado" : s.state === "connecting" ? "WhatsApp desconectado (tentando reconectar)" : "WhatsApp desconectado"}</p>
+          <p className="text-lg font-black">{connected ? "WhatsApp conectado" : zombie ? "Conectado, mas sem receber mensagens" : s.state === "connecting" ? "WhatsApp desconectado (tentando reconectar)" : "WhatsApp desconectado"}</p>
+          {zombie && <p className="text-amber-800">{s.watchdog?.reason ? `${s.watchdog.reason}. ` : ""}O robô está parado. Toque em <strong>Recriar conexão</strong> e digite o código no celular.</p>}
           {s.number && <p>Número: <strong>{s.number}</strong>{s.profileName ? ` · ${s.profileName}` : ""}</p>}
           {s.lastMessageAt && <p className="text-muted-foreground">Última mensagem recebida {ago(s.lastMessageAt)}</p>}
           {!connected && s.disconnectedAt && <p className="text-muted-foreground">Caiu {ago(s.disconnectedAt)}{s.disconnectionCode === 401 ? " (o WhatsApp encerrou a sessão)" : ""}</p>}
