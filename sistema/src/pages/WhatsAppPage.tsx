@@ -9,6 +9,7 @@ import { toast } from "sonner";
 import { MainLayout } from "@/components/MainLayout";
 import { ActionList } from "@/components/whatsapp/ActionList";
 import { AutomationSettings } from "@/components/whatsapp/AutomationSettings";
+import { ShippingSettings } from "@/components/whatsapp/ShippingSettings";
 import { CustomerPhotos } from "@/components/whatsapp/CustomerPhotos";
 import { ConnectionPanel, isHealthy, useWhatsappConnection } from "@/components/whatsapp/ConnectionPanel";
 import { QuotePanel } from "@/components/whatsapp/QuotePanel";
@@ -548,6 +549,7 @@ export default function WhatsAppPage() {
         {tab === "automacao" && (
           <div className="flex-1 min-h-[60vh] rounded-3xl border bg-slate-50/60 overflow-y-auto overscroll-contain">
             <AutomationSettings />
+            <div className="px-3 pb-6 sm:px-6"><ShippingSettings /></div>
           </div>
         )}
         {tab === "conversas" && (

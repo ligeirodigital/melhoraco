@@ -11,6 +11,10 @@ import {
 import { appSecret, sendEvolutionMedia, sendEvolutionText } from "../_shared/evolutionSend.ts";
 import { transcribeWhatsAppAudio } from "../_shared/audioTranscription.ts";
 import { previewUrl, renderPreviewCaption } from "../_shared/fachadaUrl.ts";
+import {
+  detectShippingChoice, isLocalCity, lookupCep, packageFor, parseCep, quoteMelhorEnvio, renderShippingChoice, renderShippingQuote,
+  sizeFromItems, type ShippingOption, type ShippingSettings,
+} from "../_shared/frete.ts";
 
 declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void } | undefined;
 
@@ -268,6 +272,15 @@ async function handleLeadMessage(lead: any, phone: string, type: string, text: s
     return;
   }
 
+  // CEP de fora de Fortaleza e região depois do orçamento: cota PAC e Sedex no Melhor Envio.
+  const cep = !lead.closing_sent_at && (lead.houses ?? []).length ? parseCep(text) : null;
+  if (cep && await shippingQuote(lead, phone, cep)) return;
+  const ship = lead.shipping_quote && !lead.closing_sent_at ? detectShippingChoice(text) : null;
+  if (ship) {
+    await shippingChoice(lead, phone, ship);
+    return;
+  }
+
   // Número da casa no meio da frase ("é 866, quanto fica?"): orçamento oficial, só para o primeiro orçamento
   // e antes do fechamento (depois disso, número na mensagem costuma ser o do endereço).
   const inSentence = !lead.closing_sent_at && !(lead.houses ?? []).length ? houseNumberInSentence(text) : null;
@@ -366,6 +379,53 @@ async function sendFachadaPreview(phone: string, numero: string, size: number, s
   const caption = renderPreviewCaption(settings.preview_text, numero, size);
   const sent = await sendEvolutionMedia(sql, phone, url, caption, { automation: "preview", numero, size });
   if (!sent.ok) console.error("fachada-preview", sent.error);
+}
+
+/** Cota PAC e Sedex para o CEP do cliente; false quando é local, falta configuração ou a cotação falha (fica com o atendente). */
+async function shippingQuote(lead: any, phone: string, cep: string): Promise<boolean> {
+  const [settings] = await sql`select * from melhoraco.shipping_settings where id = 1` as unknown as ShippingSettings[];
+  if (!settings?.enabled || !settings.origin_cep) return false;
+  const token = await appSecret(sql, "melhor_envio_token");
+  if (!token) return false;
+  const place = await lookupCep(cep);
+  if (!place || isLocalCity(place.city, place.uf)) return false;
+  const items = lead.quote_id ? await sql`select product_name from melhoraco.quote_items where quote_id = ${lead.quote_id}` : [];
+  const digits = (lead.houses ?? []).join("").length;
+  const pkg = packageFor(settings, digits, sizeFromItems(items.map((i: any) => i.product_name)));
+  if (!pkg) return false;
+  const q = await quoteMelhorEnvio(token, settings.origin_cep.replace(/\D/g, ""), cep, pkg, Number(settings.extra_fee) || 0);
+  if (!q.ok) {
+    console.error("frete", q.error);
+    return false;
+  }
+  await new Promise((r) => setTimeout(r, 3000));
+  const body = renderShippingQuote(settings.quote_text, place.city, place.uf, q.options);
+  const sent = await sendEvolutionText(sql, phone, body, { automation: "shipping_quote", cep });
+  if (!sent.ok) return false;
+  await sql`update melhoraco.whatsapp_leads set shipping_quote = ${sql.json({ cep, ...place, options: q.options, at: new Date().toISOString() } as any)}
+            where contact_phone = ${phone}`;
+  if (lead.quote_id) {
+    await sql`update melhoraco.quotes set notes = coalesce(notes, '') || ${`\nCEP ${cep} (${place.city}/${place.uf}): frete cotado pelos Correios`}, updated_at = now()
+              where id = ${lead.quote_id}`;
+  }
+  return true;
+}
+
+/** Cliente escolheu PAC ou Sedex: põe o frete no orçamento e manda o total novo (no padrão do orçamento, para o fechamento seguir). */
+async function shippingChoice(lead: any, phone: string, service: "pac" | "sedex") {
+  const option = (lead.shipping_quote?.options ?? []).find((o: ShippingOption) => o.service === service) as ShippingOption | undefined;
+  if (!option || !lead.quote_id) return;
+  const [settings] = await sql`select choice_text from melhoraco.shipping_settings where id = 1`;
+  if (!settings?.choice_text) return;
+  await sql`update melhoraco.quotes set delivery_fee = ${option.price}, delivery_required = true,
+              notes = coalesce(notes, '') || ${`\nFrete ${option.label}: ${option.price} (${lead.shipping_quote.city}/${lead.shipping_quote.uf})`}, updated_at = now()
+            where id = ${lead.quote_id}`;
+  const [{ total }] = await sql`select melhoraco.quote_total(${lead.quote_id})::float as total`;
+  await new Promise((r) => setTimeout(r, 2500));
+  const body = renderShippingChoice(settings.choice_text, option, Number(total));
+  // Marcado como orçamento do robô: "pix"/"cartão" em seguida fecham com o total já com frete.
+  const sent = await sendEvolutionText(sql, phone, body, { automation: "auto_price", shipping: option.service });
+  if (sent.ok) await sql`update melhoraco.whatsapp_leads set shipping_choice = ${service} where contact_phone = ${phone}`;
 }
 
 /** Link curto de pagamento do orçamento (total ou sinal de 50%). */

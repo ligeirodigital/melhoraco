@@ -1830,6 +1830,39 @@ export type Database = {
         Update: { id?: number; card_fee_1x?: number; card_fee_2x?: number; card_fee_3x?: number; updated_at?: string }
         Relationships: []
       }
+      shipping_settings: {
+        Row: {
+          boxes: Json
+          choice_text: string
+          enabled: boolean
+          extra_fee: number
+          id: number
+          origin_cep: string | null
+          quote_text: string
+          updated_at: string
+        }
+        Insert: {
+          boxes?: Json
+          choice_text?: string
+          enabled?: boolean
+          extra_fee?: number
+          id?: number
+          origin_cep?: string | null
+          quote_text?: string
+          updated_at?: string
+        }
+        Update: {
+          boxes?: Json
+          choice_text?: string
+          enabled?: boolean
+          extra_fee?: number
+          id?: number
+          origin_cep?: string | null
+          quote_text?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
       whatsapp_automation: {
         Row: {
           preview_enabled: boolean
@@ -2170,6 +2203,8 @@ export type Database = {
       sales_goal_summary: { Args: Record<PropertyKey, never>; Returns: Json }
       sales_funnel: { Args: { p_days?: number }; Returns: Json }
       order_profit: { Args: { p_month?: string }; Returns: Json }
+      set_shipping_token: { Args: { p_token: string }; Returns: boolean }
+      shipping_token_set: { Args: never; Returns: boolean }
       production_close_old: { Args: { p_ids: string[] }; Returns: number }
       system_health: { Args: never; Returns: Json }
       get_default_pipeline_stage: { Args: never; Returns: string }
