@@ -15,6 +15,7 @@ import {
   MessageCircle,
   KanbanSquare,
   Hammer,
+  HandCoins,
   type LucideIcon,
 } from "lucide-react";
 
@@ -37,7 +38,8 @@ export type NavSectionId =
   | "inv-dashboard"
   | "whatsapp"
   | "crm"
-  | "producao";
+  | "producao"
+  | "cobrancas";
 
 export interface NavItem {
   id: NavSectionId;
@@ -66,6 +68,7 @@ const INV_NOVO_PEDIDO: NavItem = { id: "novo", label: "Novo pedido", shortLabel:
 const WHATSAPP: NavItem = { id: "whatsapp", label: "WhatsApp", shortLabel: "Zap", path: "/whatsapp", icon: MessageCircle };
 const CRM: NavItem = { id: "crm", label: "CRM", path: "/crm", icon: KanbanSquare };
 const PRODUCAO: NavItem = { id: "producao", label: "Produção", path: "/producao", icon: Hammer };
+const COBRANCAS: NavItem = { id: "cobrancas", label: "Cobranças", path: "/cobrancas", icon: HandCoins };
 const INVESTOR_NAV: NavItem[] = [COMISSAO, INV_VENDAS, INV_DASHBOARD];
 /** Investidor que cadastra pedidos também atende o WhatsApp (no fim, para não mudar a barra principal). */
 const investorNav = (perms: NavPermissions) =>
@@ -86,6 +89,7 @@ const SECONDARY: NavItem[] = [
   WHATSAPP,
   CRM,
   PRODUCAO,
+  COBRANCAS,
   { id: "clientes", label: "Clientes", path: "/clients", icon: Users },
   { id: "estoque", label: "Estoque", path: "/inventory", icon: Package },
   { id: "loja", label: "Loja", path: "/loja", icon: Store },
