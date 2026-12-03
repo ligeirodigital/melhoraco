@@ -108,6 +108,69 @@ async function handleDeposit(supabase: any, p: {
   return jsonResponse({ ok: true, status: "deposit_paid" });
 }
 
+/** Parcelas do boleto pagas pelo checkout /parcelas: confere, consulta a InfinitePay e dá baixa em cada parcela. */
+async function handleInstallments(supabase: any, p: {
+  orderNsu: string; amountReais: number | null; paidAmountReais: number | null; invoiceSlug: string | null;
+  transactionNsu: string | null; captureMethod: string | null; receiptUrl: string | null; payload: any;
+}) {
+  const { data: tx } = await supabase
+    .from("payment_transactions")
+    .select("id, quote_id, amount, status, metadata, user_id")
+    .eq("order_nsu", p.orderNsu)
+    .eq("provider", "infinitypay_parcelas")
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (!tx) return jsonResponse({ ok: false, error: "installments_not_found" }, 404);
+  await logPaymentEvent(supabase, tx.quote_id, "webhook_received", "webhook", p.payload);
+  if (tx.status === "paid") return jsonResponse({ ok: true, status: "already_paid" });
+  const check = validateWebhookConsistency(
+    { amount: Number(tx.amount), invoice_slug: null },
+    { amount: p.amountReais, paidAmount: p.paidAmountReais, invoiceSlug: p.invoiceSlug },
+  );
+  if (!check.ok) {
+    await logPaymentEvent(supabase, tx.quote_id, "webhook_rejected", "webhook", { reason: check.reason, payload: p.payload });
+    return jsonResponse({ ok: false, error: check.reason }, 409);
+  }
+  const handle = tx.metadata?.handle as string | undefined;
+  if (handle && (p.transactionNsu || p.invoiceSlug)) {
+    const verify = await verifyWithInfinityPay({ handle, orderNsu: p.orderNsu, transactionNsu: p.transactionNsu, invoiceSlug: p.invoiceSlug });
+    if (!verify.ok || !verify.paid) {
+      await logPaymentEvent(supabase, tx.quote_id, "webhook_verification_failed", "webhook", { reason: verify.reason ?? "not_paid_upstream", payload: p.payload });
+      return jsonResponse({ ok: false, error: "verification_failed" }, 401);
+    }
+  }
+  const nowIso = new Date().toISOString();
+  await supabase.from("payment_transactions").update({
+    status: "paid", paid_amount: p.amountReais ?? Number(tx.amount), transaction_nsu: p.transactionNsu, invoice_slug: p.invoiceSlug,
+    capture_method: p.captureMethod, confirmed_source: "webhook", checked_at: nowIso, webhook_received_at: nowIso,
+    metadata: { ...(tx.metadata || {}), receipt_url: p.receiptUrl, raw: p.payload },
+  }).eq("id", tx.id);
+
+  const ids: string[] = Array.isArray(tx.metadata?.receivable_ids) ? tx.metadata.receivable_ids : [];
+  const { data: rows } = await supabase
+    .from("cash_flow_transactions")
+    .select("id, amount, status, installment_number, total_installments")
+    .eq("quote_id", tx.quote_id)
+    .in("id", ids.length ? ids : ["00000000-0000-0000-0000-000000000000"]);
+  const open = (rows || []).filter((r: any) => r.status !== "pago");
+  const { data: quote } = await supabase.from("quotes").select("id, user_id").eq("id", tx.quote_id).maybeSingle();
+  const method = p.captureMethod === "pix" ? "Pix" : p.captureMethod === "credit_card" ? "Cartão" : "InfinitePay";
+  for (const r of open) {
+    await supabase.from("cash_flow_transactions")
+      .update({ status: "pago", paid_at: nowIso, transaction_date: nowIso, updated_at: nowIso })
+      .eq("id", r.id);
+    await supabase.from("quote_payments").insert({
+      quote_id: tx.quote_id, user_id: quote?.user_id ?? tx.user_id, kind: "parcial", amount: Number(r.amount),
+      paid_at: nowIso, method, note: `Parcela ${r.installment_number}/${r.total_installments}`,
+    });
+  }
+  await logPaymentEvent(supabase, tx.quote_id, "installments_paid", "webhook", {
+    amount: tx.amount, transactionNsu: p.transactionNsu, parcelas: open.map((r: any) => `${r.installment_number}/${r.total_installments}`),
+  });
+  return jsonResponse({ ok: true, status: "installments_paid", count: open.length });
+}
+
 serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
 
@@ -162,6 +225,13 @@ serve(async (req) => {
 
     if (!orderNsu) {
       return jsonResponse({ error: "order_nsu ausente" }, 400);
+    }
+
+    // Parcelas do boleto pagas pela página /parcelas (order_nsu …-P<id>).
+    if (/^MEL-\d{8}-[A-Z0-9]{6}-P[A-Z0-9]+$/.test(orderNsu)) {
+      return await handleInstallments(supabase, {
+        orderNsu, amountReais, paidAmountReais, invoiceSlug, transactionNsu, captureMethod, receiptUrl, payload,
+      });
     }
 
     // Sinal de 50% (order_nsu terminado em -S): registra como pagamento parcial, não como pago.
