@@ -113,6 +113,8 @@ const QuoteViewPage = () => {
         .from("payment_transactions")
         .select("*")
         .eq("quote_id", id!)
+        // Links das parcelas do boleto (página /parcelas) não são o pagamento do pedido.
+        .neq("provider", "infinitypay_parcelas")
         .order("created_at", { ascending: false })
         .limit(1)
         .maybeSingle();

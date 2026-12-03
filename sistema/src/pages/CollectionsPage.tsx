@@ -2,7 +2,7 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, Copy, ExternalLink, Loader2, MessageCircle, ReceiptText, RotateCcw } from "lucide-react";
+import { CheckCircle2, Copy, ExternalLink, Link2, Loader2, MessageCircle, ReceiptText, RotateCcw } from "lucide-react";
 import { toast } from "sonner";
 import { MainLayout } from "@/components/MainLayout";
 import { Button } from "@/components/ui/button";
@@ -14,12 +14,13 @@ import { cn } from "@/lib/utils";
 import { openWhatsApp } from "@/lib/whatsappTemplates";
 import { createQuotePayment, deleteQuotePaymentsByNote, quotePaymentsKey } from "@/lib/quotePayments";
 import { queryKeys } from "@/lib/queryKeys";
+import { appUrl } from "@/lib/appUrl";
 import {
-  chargeMessage, daysLate, dueOf, groupByQuote, matchesFilter, stateOf,
+  chargeMessage, daysLate, dueOf, groupByQuote, installmentsUrl, matchesFilter, stateOf,
   type CollectionClient, type CollectionFilter, type CollectionGroup, type Installment,
 } from "@/lib/collections";
 
-type Row = Installment & { client: CollectionClient | null };
+type Row = Installment & { client: CollectionClient | null; payCode: string | null };
 
 const KEY = ["collections"] as const;
 
@@ -58,7 +59,18 @@ async function fetchCollections(): Promise<Row[]> {
     if (qErr) throw qErr;
     for (const q of (quotes ?? []) as unknown as Array<{ id: string; client: CollectionClient | null }>) clients.set(q.id, q.client);
   }
-  return rows.map((r) => ({ ...r, amount: Number(r.amount), client: r.quote_id ? clients.get(r.quote_id) ?? null : null }));
+  // Código curto do link de pagamento das parcelas (/parcelas/<código>), um por pedido.
+  const codes = new Map<string, string | null>();
+  await Promise.all(ids.map(async (id) => {
+    const { data: code, error: cErr } = await supabase.rpc("installments_pay_code" as never, { p_quote: id } as never);
+    codes.set(id, cErr ? null : (code as unknown as string | null));
+  }));
+  return rows.map((r) => ({
+    ...r,
+    amount: Number(r.amount),
+    client: r.quote_id ? clients.get(r.quote_id) ?? null : null,
+    payCode: r.quote_id ? codes.get(r.quote_id) ?? null : null,
+  }));
 }
 
 function StateChip({ i }: { i: Installment }) {
@@ -87,19 +99,22 @@ function ClientCard({ g, filter, busy, onPay, onReopen }: {
   const name = g.client?.name?.trim() || "Cliente sem nome";
   const phone = g.client?.phone?.trim() || null;
   const visible = g.installments.filter((i) => matchesFilter(i, filter));
-  const message = chargeMessage(g);
+  const payCode = (g.installments[0] as Row | undefined)?.payCode ?? null;
+  const payUrl = payCode ? installmentsUrl(appUrl(), payCode) : null;
+  const message = chargeMessage(g, new Date(), payUrl);
 
   const charge = () => {
     if (!openWhatsApp(phone, message)) toast.error("Cliente sem telefone. Copie a mensagem e envie pelo celular.");
   };
-  const copy = async () => {
+  const copyText = async (text: string, ok: string) => {
     try {
-      await navigator.clipboard.writeText(message);
-      toast.success("Mensagem copiada");
+      await navigator.clipboard.writeText(text);
+      toast.success(ok);
     } catch {
       toast.error("Não consegui copiar. Selecione o texto da prévia.");
     }
   };
+  const copy = () => copyText(message, "Mensagem copiada");
 
   return (
     <li className="rounded-2xl border bg-white p-4 space-y-3">
@@ -158,6 +173,11 @@ function ClientCard({ g, filter, busy, onPay, onReopen }: {
               <MessageCircle className="w-4 h-4 mr-1" /> Cobrar no WhatsApp
             </Button>
             <Button size="sm" variant="outline" onClick={copy}><Copy className="w-4 h-4 mr-1" /> Copiar mensagem</Button>
+            {payUrl && (
+              <Button size="sm" variant="outline" onClick={() => copyText(payUrl, "Link de pagamento copiado")}>
+                <Link2 className="w-4 h-4 mr-1" /> Copiar link de pagamento
+              </Button>
+            )}
           </>
         )}
         <Button size="sm" variant="outline" asChild>
@@ -272,6 +292,7 @@ export default function CollectionsPage() {
         )}
 
         <p className="text-xs text-muted-foreground">
+          O link de pagamento abre uma página onde o cliente escolhe as parcelas e paga no Pix; a baixa é automática.
           As parcelas aparecem aqui quando o pedido é no boleto e as parcelas foram geradas no pedido (“Provisionar parcelas”).
           Marcar como paga usa a data escolhida no fluxo de caixa e lança o pagamento no pedido.
         </p>

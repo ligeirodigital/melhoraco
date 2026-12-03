@@ -9,8 +9,11 @@ import {
 
 interface CreateLinkBody {
   quoteId: string;
-  /** "sinal" = link de 50% do total (o resto é pago na entrega). */
-  kind?: "total" | "sinal";
+  /** "sinal" = link de 50% do total (o resto é pago na entrega). "parcelas" = parcelas do boleto em aberto. */
+  kind?: "total" | "sinal" | "parcelas";
+  /** Parcelas: código curto do pedido (página pública /parcelas/<código>) e as parcelas escolhidas. */
+  payCode?: string;
+  receivableIds?: string[];
   handle?: string;
   redirectUrl?: string;
   sandbox?: boolean;
@@ -42,6 +45,108 @@ function appBase(redirectUrl?: string): string {
   }
 }
 
+/**
+ * Link de pagamento das parcelas do boleto escolhidas pelo cliente na página /parcelas/<código>.
+ * O valor vem do banco (só parcelas em aberto do próprio pedido). O aviso de pagamento usa order_nsu …-P<id>.
+ */
+async function createInstallmentsLink(supabase: any, body: CreateLinkBody, supabaseUrl: string) {
+  const code = String(body.payCode ?? "");
+  const ids = Array.isArray(body.receivableIds) ? body.receivableIds.map(String).slice(0, 24) : [];
+  if (!/^[a-z0-9]{8}$/.test(code) || ids.length === 0) return jsonResponse({ error: "Escolha ao menos uma parcela" }, 400);
+
+  const { data: quote } = await supabase
+    .from("quotes")
+    .select("id, user_id, order_nsu, clients:client_id ( name, phone )")
+    .eq("pay_code", code)
+    .maybeSingle();
+  if (!quote) return jsonResponse({ error: "Pedido não encontrado" }, 404);
+
+  const { data: rows } = await supabase
+    .from("cash_flow_transactions")
+    .select("id, amount, status, installment_number, total_installments")
+    .eq("quote_id", quote.id)
+    .eq("type", "income")
+    .not("installment_number", "is", null)
+    .in("id", ids);
+  const open = (rows || []).filter((r: any) => r.status !== "pago");
+  if (open.length !== ids.length) return jsonResponse({ error: "Alguma parcela já foi paga. Atualize a página." }, 409);
+
+  const amount = Math.round(open.reduce((s: number, r: any) => s + Number(r.amount || 0), 0) * 100) / 100;
+  if (amount <= 0) return jsonResponse({ error: "Valor inválido" }, 400);
+
+  const { data: bs } = await supabase
+    .from("business_settings")
+    .select("infinitypay_handle")
+    .eq("user_id", quote.user_id)
+    .maybeSingle();
+  const cleanHandle = String(bs?.infinitypay_handle || "").trim().replace(/^[@$]+/, "");
+  if (!cleanHandle) return jsonResponse({ error: "handle da InfinityPay não configurado" }, 400);
+
+  let orderNsu = quote.order_nsu as string | null;
+  if (!orderNsu) {
+    orderNsu = generateOrderNsu(quote.id);
+    await supabase.from("quotes").update({ order_nsu: orderNsu }).eq("id", quote.id);
+  }
+  const linkNsu = `${orderNsu}-P${Date.now().toString(36).toUpperCase()}`;
+  const labels = open
+    .sort((a: any, b: any) => a.installment_number - b.installment_number)
+    .map((r: any) => `${r.installment_number}/${r.total_installments}`);
+  const description = `Parcela${labels.length > 1 ? "s" : ""} ${labels.join(", ")} - Melhoraço`.substring(0, 100);
+
+  const webhookToken = Deno.env.get("MELHORACO_INFINITYPAY_WEBHOOK_TOKEN") ?? "";
+  const webhookUrl =
+    `${supabaseUrl}/functions/v1/melhoraco-infinitypay-webhook` +
+    (webhookToken ? `?token=${encodeURIComponent(webhookToken)}` : "");
+  const client = quote.clients || {};
+  const payload: Record<string, unknown> = {
+    handle: cleanHandle,
+    order_nsu: linkNsu,
+    redirect_url: `${appBase(body.redirectUrl)}/parcelas/${code}?pago=1`,
+    webhook_url: webhookUrl,
+    items: [{ quantity: 1, price: Math.round(amount * 100), description }],
+    customer: { name: client.name || "Cliente", phone_number: checkoutPhone(client.phone) },
+  };
+  const call = async () => {
+    const res = await fetch("https://api.checkout.infinitepay.io/links", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    return { res, json: await res.json().catch(() => ({})) };
+  };
+  let { res, json } = await call();
+  if (res.status === 422 && json?.errors?.customer) {
+    delete payload.customer;
+    ({ res, json } = await call());
+  }
+  if (!res.ok) {
+    await logPaymentEvent(supabase, quote.id, "checkout_failed", "create_link", { status: res.status, details: json, kind: "parcelas" });
+    return jsonResponse({ error: "Falha ao gerar link InfinityPay", status: res.status }, 502);
+  }
+  const checkoutUrl: string =
+    json?.url || json?.checkout_url || json?.data?.url ||
+    (json?.slug ? `https://checkout.infinitepay.io/${cleanHandle}/${json.slug}` : "");
+  if (!checkoutUrl) return jsonResponse({ error: "Resposta InfinityPay sem URL" }, 502);
+  const invoiceSlug: string | null = json?.slug || json?.invoice_slug || json?.data?.slug || null;
+
+  await supabase.from("payment_transactions").insert({
+    user_id: quote.user_id,
+    quote_id: quote.id,
+    // Provedor próprio: as rotinas do pagamento do pedido (total/sinal) só olham "infinitypay".
+    provider: "infinitypay_parcelas",
+    external_id: linkNsu,
+    order_nsu: linkNsu,
+    invoice_slug: invoiceSlug,
+    amount,
+    status: "pending",
+    payment_link: checkoutUrl,
+    checkout_url: checkoutUrl,
+    metadata: { handle: cleanHandle, mode: "api_links", kind: "parcelas", receivable_ids: open.map((r: any) => r.id), response: json },
+  });
+  await logPaymentEvent(supabase, quote.id, "checkout_created", "create_link", { amount, kind: "parcelas", orderNsu: linkNsu, parcelas: labels });
+  return jsonResponse({ url: checkoutUrl, checkout_url: checkoutUrl, amount });
+}
+
 serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
 
@@ -51,6 +156,7 @@ serve(async (req) => {
 
   try {
     const body = (await req.json()) as CreateLinkBody;
+    if (body.kind === "parcelas") return await createInstallmentsLink(supabase, body, supabaseUrl);
     const { quoteId, handle, redirectUrl, sandbox } = body;
     const isDeposit = body.kind === "sinal";
 
