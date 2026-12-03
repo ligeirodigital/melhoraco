@@ -76,6 +76,12 @@ export async function createQuotePayment(input: {
   if (error) throw new Error(error.message);
 }
 
+/** Apaga os pagamentos de um pedido com a observação dada (ex.: "Parcela 3/4" lançada pela tela de Cobranças). */
+export async function deleteQuotePaymentsByNote(quoteId: string, note: string): Promise<void> {
+  const { error } = await table().delete().eq("quote_id", quoteId).eq("note", note);
+  if (error) throw new Error(error.message);
+}
+
 export async function deleteQuotePayment(id: string): Promise<void> {
   const { error } = await table().delete().eq("id", id);
   if (error) throw new Error(error.message);
