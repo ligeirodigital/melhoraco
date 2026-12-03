@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { useMemo } from "react";
 import { fetchDreMetrics } from "@/lib/cloudStore";
 import { getQuoteTotal } from "@/lib/formatQuote";
+import { ALL_QUOTE_PAYMENTS_KEY, fetchAllQuotePayments, PAYMENT_KIND_LABEL, usesLedgerForCashFlow, type QuotePayment } from "@/lib/quotePayments";
 import { Transaction, DREMetrics, FinancialStats } from "@/types/finance";
 
 export interface UseFinanceOptions {
@@ -23,6 +24,11 @@ export function useFinance(startDate?: Date, endDate?: Date, options: UseFinance
   const { quotes, settings, inventory } = useProjectData();
   const { cashFlow, financialCategories, expenses: directExpenses, investorTransactions, investors, mutations } = useFinanceData();
   const queryClient = useQueryClient();
+  const quotePayments = useQuery({
+    queryKey: ALL_QUOTE_PAYMENTS_KEY,
+    queryFn: fetchAllQuotePayments,
+    enabled: !!user,
+  });
 
   // 1. Unificar todas as transações (Fluxo de Caixa + Pagamentos de Orçamentos)
   const allTransactions = useMemo<Transaction[]>(() => {
@@ -36,6 +42,13 @@ export function useFinance(startDate?: Date, endDate?: Date, options: UseFinance
       data.filter(t => t.quote_id && t.type === 'income').map(t => t.quote_id)
     );
     
+    const ledgerByQuote = new Map<string, QuotePayment[]>();
+    (quotePayments.data || []).forEach(p => {
+      const list = ledgerByQuote.get(p.quote_id) || [];
+      list.push(p);
+      ledgerByQuote.set(p.quote_id, list);
+    });
+
     if (quotes.data) {
       quotes.data.forEach(q => {
         // Se já existe um lançamento de entrada no fluxo de caixa vinculado a este orçamento,
@@ -64,6 +77,27 @@ export function useFinance(startDate?: Date, endDate?: Date, options: UseFinance
             source: 'quote-total',
             quote_id: q.id
           } as Transaction);
+          return;
+        }
+
+        // Pagamentos lançados em "Pagamentos" (ex.: sinal por Pix) sem as datas do pedido
+        const ledger = ledgerByQuote.get(q.id);
+        if (usesLedgerForCashFlow(q, ledger)) {
+          ledger!.forEach(p => {
+            data.push({
+              id: `ledger-${p.id}`,
+              user_id: q.user_id,
+              amount: Number(p.amount || 0),
+              transaction_date: p.paid_at,
+              description: `${PAYMENT_KIND_LABEL[p.kind] ?? "Pagamento"} Orçamento #${q.id.slice(0, 8)} - ${q.client?.name}`,
+              type: 'income',
+              category: 'Vendas',
+              status: 'pago',
+              created_at: p.paid_at,
+              source: 'quote-ledger',
+              quote_id: q.id
+            } as Transaction);
+          });
           return;
         }
 
@@ -122,7 +156,7 @@ export function useFinance(startDate?: Date, endDate?: Date, options: UseFinance
     }
 
     return data.sort((a, b) => new Date(b.transaction_date).getTime() - new Date(a.transaction_date).getTime());
-  }, [cashFlow.data, quotes.data, investorTransactions.data]);
+  }, [cashFlow.data, quotes.data, investorTransactions.data, quotePayments.data]);
 
   const calculateDre = (start?: Date, end?: Date): DREMetrics => {
     const periodTransactions = allTransactions.filter(t => {
