@@ -183,6 +183,23 @@ export function ConnectionPanel() {
           <p className="text-xs text-muted-foreground">Use "Recriar conexão" quando ficar em "tentando reconectar" e o QR não aparecer.</p>
         </section>
       )}
+
+      {connected && (
+        <details className="rounded-2xl border bg-white p-5 text-sm">
+          <summary className="font-bold cursor-pointer">Aparece conectado, mas as mensagens não estão chegando?</summary>
+          <div className="pt-3 space-y-3">
+            <p className="text-muted-foreground">Primeiro toque em <strong>Reiniciar</strong> e espere 1 minuto. Se continuar sem chegar mensagem, remova o aparelho antigo em WhatsApp → Dispositivos conectados e toque em <strong>Recriar conexão</strong>: o código para digitar no celular aparece nesta tela.</p>
+            <div className="flex flex-wrap gap-2">
+              <Button variant="outline" size="sm" disabled={!!busy} onClick={() => run("restart", "Reiniciando a conexão…")}>
+                {busy === "restart" ? <Loader2 className="w-4 h-4 animate-spin mr-1" /> : <RotateCcw className="w-4 h-4 mr-1" />} Reiniciar
+              </Button>
+              <Button variant="outline" size="sm" className="text-red-600" disabled={!!busy} onClick={reset}>
+                {busy === "reset" ? <Loader2 className="w-4 h-4 animate-spin mr-1" /> : null} Recriar conexão
+              </Button>
+            </div>
+          </div>
+        </details>
+      )}
     </div>
   );
 }
