@@ -10,6 +10,7 @@ import { PublicTracking } from "@/components/PublicTracking";
 const AuthPage = lazy(() => import("./pages/AuthPage"));
 const QuotesList = lazy(() => import("./pages/QuotesList"));
 const ProductionPage = lazy(() => import("./pages/ProductionPage"));
+const CollectionsPage = lazy(() => import("./pages/CollectionsPage"));
 const QuoteFormPage = lazy(() => import("./pages/QuoteFormPage"));
 const SettingsPage = lazy(() => import("./pages/SettingsPage"));
 const DashboardPage = lazy(() => import("./pages/DashboardPage"));
@@ -122,6 +123,7 @@ const App = () => (
               <Route path="/inventory" element={<ProtectedRoute><InventoryPage /></ProtectedRoute>} />
               <Route path="/production" element={<Navigate to="/producao" replace />} />
               <Route path="/producao" element={<ProtectedRoute><ErrorBoundary scope="producao"><ProductionPage /></ErrorBoundary></ProtectedRoute>} />
+              <Route path="/cobrancas" element={<ProtectedRoute><ErrorBoundary scope="cobrancas"><CollectionsPage /></ErrorBoundary></ProtectedRoute>} />
               <Route path="/" element={<ProtectedRoute><HomeRoute /></ProtectedRoute>} />
               <Route path="/investidor" element={<ProtectedRoute><InvestorPanelPage /></ProtectedRoute>} />
               <Route path="/investidor/vendas" element={<ProtectedRoute><InvestorSalesPage /></ProtectedRoute>} />
