@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 
 // Só regras puras são testadas aqui: o cliente do Supabase não precisa existir.
 vi.mock("@/integrations/supabase/client", () => ({ supabase: {} }));
-import { receivedUpTo, summarizePayments, type QuotePayment } from "./quotePayments";
+import { receivedUpTo, summarizePayments, usesLedgerForCashFlow, type QuotePayment } from "./quotePayments";
 import { toInvestorSale } from "./investorSales";
 
 const pay = (id: string, kind: QuotePayment["kind"], amount: number, paid_at: string): QuotePayment => ({
@@ -55,5 +55,24 @@ describe("pagamento online", () => {
     expect(onlinePaid({ payment_status: "pending", payment_amount: "360" }, 360)).toBe(0);
     expect(summarizePayments([], 360, 360)).toEqual({ received: 360, remaining: 0, paid: true });
     expect(summarizePayments([], 360, 0)).toEqual({ received: 0, remaining: 360, paid: false });
+  });
+});
+
+describe("fluxo de caixa a partir dos pagamentos", () => {
+  const sinal = [pay("w", "sinal", 180, "2026-12-02T15:00:00Z")];
+
+  it("sinal lançado em Pagamentos, sem data de sinal no pedido, entra no caixa", () => {
+    expect(usesLedgerForCashFlow({ payment_status: "pending" }, sinal)).toBe(true);
+  });
+
+  it("pedido pago ou com datas de sinal/restante segue a regra antiga (sem duplicar)", () => {
+    expect(usesLedgerForCashFlow({ payment_status: "paid" }, sinal)).toBe(false);
+    expect(usesLedgerForCashFlow({ payment_status: "pending", down_payment_paid_at: "2026-12-02" }, sinal)).toBe(false);
+    expect(usesLedgerForCashFlow({ payment_status: "pending", final_payment_paid_at: "2026-12-02" }, sinal)).toBe(false);
+  });
+
+  it("sem pagamentos lançados não muda nada", () => {
+    expect(usesLedgerForCashFlow({ payment_status: "pending" }, [])).toBe(false);
+    expect(usesLedgerForCashFlow({ payment_status: "pending" }, undefined)).toBe(false);
   });
 });

@@ -34,6 +34,29 @@ export async function fetchQuotePayments(quoteId: string): Promise<QuotePayment[
   return ((data as QuotePayment[] | null) || []).map((p) => ({ ...p, amount: Number(p.amount) }));
 }
 
+/** Todos os pagamentos registrados (para o fluxo de caixa). */
+export async function fetchAllQuotePayments(): Promise<QuotePayment[]> {
+  const { data, error } = await table().select("*").order("paid_at", { ascending: true });
+  if (error) throw new Error(error.message);
+  return ((data as QuotePayment[] | null) || []).map((p) => ({ ...p, amount: Number(p.amount) }));
+}
+
+export const ALL_QUOTE_PAYMENTS_KEY = ["quote-payments-all"] as const;
+
+/**
+ * Pedido ainda não quitado, sem data de sinal/restante, mas com pagamentos lançados
+ * em "Pagamentos": cada pagamento vira uma entrada no fluxo de caixa.
+ * Pedido pago (ou com as datas de sinal/restante) continua seguindo a regra antiga.
+ */
+export function usesLedgerForCashFlow(
+  quote: { payment_status?: string | null; down_payment_paid_at?: string | null; final_payment_paid_at?: string | null },
+  payments: QuotePayment[] | undefined,
+): boolean {
+  if (!payments || payments.length === 0) return false;
+  if (quote.payment_status === "paid") return false;
+  return !quote.down_payment_paid_at && !quote.final_payment_paid_at;
+}
+
 export async function createQuotePayment(input: {
   quoteId: string;
   kind: PaymentKind;
