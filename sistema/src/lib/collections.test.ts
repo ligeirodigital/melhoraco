@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { chargeMessage, daysLate, groupByQuote, matchesFilter, stateOf, type Installment } from "./collections";
+import { chargeMessage, daysLate, defaultSelection, groupByQuote, installmentsUrl, matchesFilter, stateOf, type Installment, type PublicInstallment } from "./collections";
 
 const now = new Date(2026, 11, 3, 10, 0); // 03/12/2026, 10h
 
@@ -58,5 +58,39 @@ describe("cobranças de boleto", () => {
     expect(msg).toContain("Oi! Tudo bem?");
     expect(msg).toContain("da próxima parcela");
     expect(msg).toContain("vence em 10/12");
+  });
+});
+
+describe("checkout de parcelas", () => {
+  const pub = (n: number, due: string, paid = false): PublicInstallment => ({
+    id: `p${n}`, number: n, total: 4, amount: 250, due_date: due, paid, paid_at: null,
+  });
+
+  it("marca as vencidas (inclusive a que vence hoje)", () => {
+    const items = [pub(1, "2026-09-21T15:00:00Z", true), pub(3, "2026-10-31T15:00:00Z"), pub(2, "2026-12-03T15:00:00Z"), pub(4, "2026-12-20T15:00:00Z")];
+    expect(defaultSelection(items, now).sort()).toEqual(["p2", "p3"]);
+  });
+
+  it("sem vencidas, marca só a próxima", () => {
+    const items = [pub(2, "2027-01-20T15:00:00Z"), pub(1, "2026-12-20T15:00:00Z")];
+    expect(defaultSelection(items, now)).toEqual(["p1"]);
+  });
+
+  it("tudo pago, nada marcado", () => {
+    expect(defaultSelection([pub(1, "2026-09-21T15:00:00Z", true)], now)).toEqual([]);
+  });
+
+  it("monta o link da página", () => {
+    expect(installmentsUrl("https://melhoraco.vercel.app/sistema/", "abcd2345")).toBe("https://melhoraco.vercel.app/sistema/parcelas/abcd2345");
+  });
+});
+
+describe("mensagem com link de pagamento", () => {
+  it("inclui o link do checkout quando houver", () => {
+    const [g] = groupByQuote(ricardo.map((i) => ({ ...i, client: { name: "Ricardo", phone: null } })), now);
+    const msg = chargeMessage(g, now, "https://melhoraco.vercel.app/sistema/parcelas/abcd2345");
+    expect(msg).toContain("Pix");
+    expect(msg).toContain("https://melhoraco.vercel.app/sistema/parcelas/abcd2345");
+    expect(chargeMessage(g, now)).not.toContain("/parcelas/");
   });
 });

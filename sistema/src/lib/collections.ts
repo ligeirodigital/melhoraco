@@ -101,7 +101,7 @@ const ddmm = (iso: string) => new Date(iso).toLocaleDateString("pt-BR", { day: "
  * Mensagem de cobrança das parcelas vencidas (ou, se não houver, das que vencem em breve).
  * Pede o comprovante caso o cliente já tenha pago.
  */
-export function chargeMessage(group: CollectionGroup, now = new Date()): string {
+export function chargeMessage(group: CollectionGroup, now = new Date(), payUrl?: string | null): string {
   const first = group.client?.name?.trim().split(/\s+/)[0];
   const open = group.installments.filter((i) => stateOf(i, now) !== "paga");
   const overdue = open.filter((i) => stateOf(i, now) === "vencida");
@@ -122,7 +122,35 @@ export function chargeMessage(group: CollectionGroup, now = new Date()): string 
     ...lines,
     "",
     `Total: ${brl(total)}`,
+    ...(payUrl ? ["", `Para pagar no Pix é só abrir este link e escolher as parcelas:`, payUrl] : []),
     "",
     "Se já pagou, me manda o comprovante por aqui que eu dou baixa. Obrigado!",
   ].join("\n");
+}
+
+/** Parcela como a página pública /parcelas recebe do banco. */
+export interface PublicInstallment {
+  id: string;
+  number: number;
+  total: number;
+  amount: number;
+  due_date: string;
+  paid: boolean;
+  paid_at: string | null;
+}
+
+/** Parcelas que já vêm marcadas no checkout: as vencidas; se nenhuma venceu, a próxima. */
+export function defaultSelection(items: PublicInstallment[], now = new Date()): string[] {
+  const open = items.filter((i) => !i.paid).sort((a, b) => a.number - b.number);
+  const asInstallment = (i: PublicInstallment): Installment => ({
+    id: i.id, quote_id: null, amount: i.amount, status: "pendente", due_date: i.due_date,
+    transaction_date: i.due_date, paid_at: null, installment_number: i.number, total_installments: i.total,
+  });
+  const due = open.filter((i) => daysLate(asInstallment(i), now) >= 0);
+  return (due.length ? due : open.slice(0, 1)).map((i) => i.id);
+}
+
+/** Link da página de pagamento das parcelas (vai na mensagem de cobrança). */
+export function installmentsUrl(base: string, payCode: string): string {
+  return `${base.replace(/\/+$/, "")}/parcelas/${payCode}`;
 }
