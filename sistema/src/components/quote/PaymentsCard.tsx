@@ -41,6 +41,7 @@ export function PaymentsCard({ quote }: { quote: FullQuote }) {
   const refresh = () => {
     queryClient.invalidateQueries({ queryKey: quotePaymentsKey(quote.id) });
     queryClient.invalidateQueries({ queryKey: ["investor-sales"] });
+    queryClient.invalidateQueries({ queryKey: ["quote-payments-all"] });
   };
 
   const submit = async () => {
