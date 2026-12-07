@@ -3,7 +3,7 @@
 //   Com ctwa_clid (lead de anúncio de clique para WhatsApp): action_source business_messaging,
 //   eventos LeadSubmitted / QualifiedLead / Purchase, ligados ao clique do anúncio.
 //   Sem ctwa_clid (cliente que não veio de anúncio): só a Compra, como action_source chat, pelo telefone.
-//   Lead do site (quiz): action_source website com o mesmo event_id do Pixel (desduplicação).
+//   Lead do site (quiz) e Compra de quem veio do site: action_source website com o mesmo event_id do Pixel (desduplicação).
 // Se o Meta recusar o formato de mensagens comerciais, reenvia como chat (Lead / QualifiedLead / Purchase).
 import postgres from "npm:postgres@3.4.4";
 import { appSecret } from "../_shared/evolutionSend.ts";
@@ -33,7 +33,7 @@ async function buildWebsiteEvent(ev: Row) {
   for (const k of HASHED) if (u[k]) user[k] = [await sha256(u[k])];
   for (const k of RAW) if (u[k]) user[k] = u[k];
   return {
-    event_name: "Lead",
+    event_name: ev.event_name,
     event_id: ev.event_id,
     event_time: Math.floor(new Date(ev.event_time).getTime() / 1000),
     action_source: "website",
@@ -112,7 +112,8 @@ Deno.serve(async (req) => {
       await sql`update melhoraco.meta_events set status = 'ignorado', error = 'evento com mais de 7 dias' where id = ${ev.id}`;
       continue;
     }
-    if (ev.event_name === "Lead") {
+    // Lead do site e Compra de cliente que veio do site (tem os dados do navegador): evento "website".
+    if (ev.event_name === "Lead" || (!ev.ctwa_clid && ev.user_data)) {
       const r = await post(datasetId, token, await buildWebsiteEvent(ev), testCode);
       await finish(ev, "website", r);
       results.push({ event: ev.event_name, mode: "website", ok: r.ok });
