@@ -1,0 +1,7 @@
+-- Aplicado no banco em 07/12/2026 (migração melhoraco_whatsapp_estabilidade).
+-- 1) cron 'melhoraco-whatsapp-resend' removido: o reenvio de mensagens "sem confirmação de entrega"
+--    duplicava mensagens quando a conexão caía e voltava (a confirmação se perde, a mensagem não).
+--    A função melhoraco.whatsapp_resend_unconfirmed() continua no banco, sem agendamento.
+-- 2) melhoraco.whatsapp_watchdog_check(): saiu a regra "nenhuma mensagem de cliente há 90 min no
+--    horário comercial" (reiniciava a conexão sem necessidade). Continuam: desconectado e
+--    "mensagens enviadas sem confirmação de entrega".
