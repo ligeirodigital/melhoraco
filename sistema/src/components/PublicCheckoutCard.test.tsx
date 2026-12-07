@@ -71,3 +71,26 @@ it("sem instalação, oferece os acessórios e adiciona com um toque", async () 
   await waitFor(() => expect(onUpdated).toHaveBeenCalled());
   expect(screen.getByRole("switch", { name: /Bisnaguinha/ })).toHaveAttribute("aria-checked", "true");
 });
+
+it("pagar agora grava o pagamento no pedido (entrega grátis) antes de abrir o checkout", async () => {
+  const onPayNow = vi.fn();
+  render(<PublicCheckoutCard quote={{ ...base, delivery_address: "Rua B 2, Fortaleza" }} total={177} onUpdated={vi.fn()} onPayNow={onPayNow} onPayOnDelivery={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button", { name: /Pagar agora/ }));
+  await waitFor(() => expect(onPayNow).toHaveBeenCalled());
+  expect(rpc).toHaveBeenCalledWith("update_public_quote_checkout", expect.objectContaining({ p_payment: "agora" }));
+});
+
+it("pagar na entrega em Fortaleza: escolhe Pix (+R$30) ou dinheiro/cartão (+R$50)", async () => {
+  const onPayOnDelivery = vi.fn();
+  render(<PublicCheckoutCard quote={{ ...base, delivery_address: "Rua B 2, Fortaleza" }} total={177} onUpdated={vi.fn()} onPayNow={vi.fn()} onPayOnDelivery={onPayOnDelivery} />);
+  fireEvent.click(screen.getByRole("button", { name: /Prefiro pagar na entrega/ }));
+  expect(screen.getByRole("button", { name: /Dinheiro ou cartão na entrega.*50/ })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: /Pix na entrega.*30/ }));
+  await waitFor(() => expect(onPayOnDelivery).toHaveBeenCalled());
+  expect(rpc).toHaveBeenCalledWith("update_public_quote_checkout", expect.objectContaining({ p_payment: "entrega_pix" }));
+});
+
+it("fora de Fortaleza não oferece pagar na entrega", () => {
+  render(<PublicCheckoutCard quote={{ ...base, delivery_address: "Rua C 3, Sobral" }} total={177} onUpdated={vi.fn()} onPayNow={vi.fn()} onPayOnDelivery={vi.fn()} />);
+  expect(screen.queryByRole("button", { name: /pagar na entrega/i })).toBeNull();
+});
