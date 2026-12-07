@@ -168,7 +168,7 @@ serve(async (req) => {
     const { data: quote, error: qErr } = await supabase
       .from("quotes")
       .select(
-        `id, user_id, client_id, delivery_fee, installation_fee, discount_amount,
+        `id, user_id, client_id, delivery_fee, installation_fee, discount_amount, discount_type,
          delivery_value, installation_value, order_nsu,
          clients:client_id ( name, phone, cnpj_cpf, address, address_number,
            address_complement, cep ),
@@ -199,8 +199,12 @@ serve(async (req) => {
     const extras =
       Number(quote.delivery_fee || quote.delivery_value || 0) +
       Number(quote.installation_fee || quote.installation_value || 0);
-    const discount = Number(quote.discount_amount || 0);
-    const fullAmount = Math.max(0, itemsTotal + extras - discount);
+    // Desconto em % incide sobre itens + entrega + instalação (mesma regra dos PDFs).
+    const rawDiscount = Number(quote.discount_amount || 0);
+    const discount = (quote as any).discount_type === "percent"
+      ? ((itemsTotal + extras) * Math.min(100, Math.max(0, rawDiscount))) / 100
+      : rawDiscount;
+    const fullAmount = Math.round(Math.max(0, itemsTotal + extras - discount) * 100) / 100;
     const amount = isDeposit ? Math.round(fullAmount * 50) / 100 : fullAmount;
 
     if (amount <= 0) return jsonResponse({ error: "Valor total inválido" }, 400);
