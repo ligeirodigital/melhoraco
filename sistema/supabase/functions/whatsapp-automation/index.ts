@@ -3,7 +3,9 @@
 // x-cron-secret = app_secrets.automation_cron_secret.
 //   Sequência A (não respondeu à abertura): 30 min · dia seguinte (com foto) · 2 dias depois (última)
 //   Sequência B (recebeu o orçamento e sumiu): 1 h · dia seguinte (com o total) · 2 dias depois (última)
-// Só para leads do WhatsApp; segunda a sábado, 8h–20h de Fortaleza; no máximo 6 mensagens por rodada.
+// Só para leads do WhatsApp; segunda a sábado, 8h–20h de Fortaleza; 1 follow-up por rodada, no máximo 8
+// mensagens automáticas por hora e nenhuma por 60 min depois de o WhatsApp desconectar o aparelho (401).
+// O follow-up do "dia seguinte" sai entre 9h e 12h (hora fixa por contato), não todo às 9h.
 // Também envia a fila de recuperação/cobrança (whatsapp_outreach): 1 por rodada, ≥35 min entre envios,
 // até o limite diário, segunda a sábado 9h–19h. A cobrança/recuperação leva o link curto de pagamento.
 // Na mesma janela: pós-venda (24h depois de entrar em "Pós venda": foto, avaliação e cupom de
@@ -20,7 +22,13 @@ import {
 import { appSecret, sendEvolutionMedia, sendEvolutionText } from "../_shared/evolutionSend.ts";
 
 const sql = postgres(Deno.env.get("SUPABASE_DB_URL")!, { max: 1, prepare: false });
-const MAX_PER_RUN = 6;
+// Proteção do número (conexão não oficial): poucas mensagens por rodada, teto por hora e pausa depois
+// que o WhatsApp desconecta o aparelho (erro 401). Envio em rajada é o que leva a bloqueio.
+const MAX_PER_RUN = 1;            // follow-ups por rodada (o cron roda a cada 10 min)
+const MAX_PROACTIVE_PER_HOUR = 8; // todas as mensagens que o robô manda por conta própria
+const PAUSE_AFTER_LOGOUT_MIN = 60;
+const PROACTIVE_RE = "^((abertura|orcamento)[123]|outreach|postsale|pay_reminder|site_followup|status_.*)$";
+let budget = 0; // mensagens que ainda cabem nesta hora (calculado a cada rodada)
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const iso = (v: unknown) => (v ? new Date(v as string).toISOString() : null);
@@ -37,6 +45,22 @@ Deno.serve(async (req) => {
   const [settings] = await sql`select * from melhoraco.whatsapp_automation where id = 1` as unknown as AutomationSettings[];
   if (!settings) return json({ ok: true, skipped: "sem configuração" });
   if ((await appSecret(sql, "whatsapp_provider")) !== "evolution") return json({ ok: true, skipped: "provider" });
+
+  // Conexão instável ou recém-desconectada: o robô não manda nada por conta própria.
+  const [guard] = await sql`
+    select
+      (select status from melhoraco.whatsapp_watchdog where id = 1) as watchdog,
+      exists (select 1 from melhoraco.whatsapp_webhook_events
+              where payload->>'event' = 'connection.update' and payload#>>'{data,state}' = 'close'
+                and payload#>>'{data,statusReason}' = '401'
+                and created_at > now() - make_interval(mins => ${PAUSE_AFTER_LOGOUT_MIN}::int)) as logged_out,
+      (select count(*)::int from melhoraco.whatsapp_messages
+        where direction = 'out' and sent_at > now() - interval '1 hour'
+          and raw->>'automation' ~ ${PROACTIVE_RE}) as last_hour`;
+  // Sem orçamento de envio, nenhuma rotina manda mensagem; o aviso de cliente esperando (push) continua.
+  const blocked = guard.logged_out ? "pausa após desconexão (401)"
+    : guard.watchdog && guard.watchdog !== "ok" ? `conexão ${guard.watchdog}` : null;
+  budget = blocked ? 0 : Math.max(0, MAX_PROACTIVE_PER_HOUR - guard.last_hour);
   const outreach = await sendOutreach(settings).catch((e) => ({ error: String(e) }));
   const postsale = await sendPostsale(settings).catch((e) => ({ error: String(e) }));
   const payReminder = await sendPayReminder(settings).catch((e) => ({ error: String(e) }));
@@ -44,6 +68,7 @@ Deno.serve(async (req) => {
   const waitingAlert = await sendWaitingAlert(settings).catch((e) => ({ error: String(e) }));
   const statusUpdates = await sendStatusUpdates(settings).catch((e) => ({ error: String(e) }));
   Object.assign(outreach, { postsale, payReminder, siteFollowup, waitingAlert, statusUpdates });
+  if (blocked || budget <= 0) return json({ ok: true, skipped: blocked ?? "limite por hora", last_hour: guard.last_hour, outreach });
   if (!settings.followup_enabled) return json({ ok: true, skipped: "follow-up desligado", outreach });
   if (!withinSendingHours()) return json({ ok: true, skipped: "fora do horário", outreach });
 
@@ -75,15 +100,25 @@ Deno.serve(async (req) => {
     order by l.created_at
     limit 300`;
 
+  const localHour = new Date(Date.now() - 3 * 3_600_000).getUTCHours();
+  const dueLeads = leads
+    .map((l) => ({
+      l,
+      due: dueStep(
+        { followup_seq: l.followup_seq, followup_step: l.followup_step, followup_last_at: iso(l.followup_last_at), stopped_at: null },
+        { lastIn: iso(l.last_in), lastOut: iso(l.last_out), firstOut: iso(l.first_out), quoteSentAt: l.quote_body && isQuoteMessage(l.quote_body) ? iso(l.quote_at) : null },
+        settings,
+      ),
+    }))
+    // "Dia seguinte" espalhado entre 9h e 12h (cada contato tem a sua hora), em vez de todos às 9h.
+    .filter(({ l, due }) => due && (due.step !== 2 || localHour >= 9 + spreadHour(l.contact_phone)))
+    // Primeiro as mensagens que têm hora certa (30 min / 1 h depois); as do dia seguinte esperam.
+    .sort((a, b) => (a.due!.step === 1 ? 0 : 1) - (b.due!.step === 1 ? 0 : 1));
+
   const results: Array<Record<string, unknown>> = [];
-  for (const l of leads) {
-    if (results.filter((r) => r.ok).length >= MAX_PER_RUN) break;
-    const due = dueStep(
-      { followup_seq: l.followup_seq, followup_step: l.followup_step, followup_last_at: iso(l.followup_last_at), stopped_at: null },
-      { lastIn: iso(l.last_in), lastOut: iso(l.last_out), firstOut: iso(l.first_out), quoteSentAt: l.quote_body && isQuoteMessage(l.quote_body) ? iso(l.quote_at) : null },
-      settings,
-    );
-    if (!due) continue;
+  for (const { l, due: dueOrNull } of dueLeads) {
+    if (results.filter((r) => r.ok).length >= MAX_PER_RUN || budget <= 0) break;
+    const due = dueOrNull!;
 
     let text: string | null = fillTemplate(template(settings, due.seq, due.step), firstName(l.contact_name));
     if (due.seq === "orcamento") text = fillVars(text, quoteValues(l.quote_body));
@@ -102,6 +137,7 @@ Deno.serve(async (req) => {
       ? await sendEvolutionMedia(sql, l.contact_phone, photo, text, meta)
       : await sendEvolutionText(sql, l.contact_phone, text, meta);
     if (sent.ok) {
+      budget--;
       await sql`update melhoraco.whatsapp_leads set followup_seq = ${due.seq}, followup_step = ${due.step}, followup_last_at = now() where contact_phone = ${l.contact_phone}`;
     }
     results.push({ phone: l.contact_phone, ...due, ok: sent.ok, error: sent.ok ? undefined : sent.error });
@@ -109,8 +145,16 @@ Deno.serve(async (req) => {
   return json({ ok: true, sent: results, outreach });
 });
 
+/** 0, 1 ou 2 horas depois das 9h, fixo por contato (espalha o follow-up do dia seguinte). */
+function spreadHour(phone: string): number {
+  let h = 0;
+  for (const ch of phone) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return h % 3;
+}
+
 /** Uma mensagem da fila de recuperação/cobrança, se estiver no horário, no limite e no intervalo. */
 async function sendOutreach(settings: AutomationSettings): Promise<Record<string, unknown>> {
+  if (budget <= 0) return { skipped: "limite por hora" };
   if (!settings.outreach_enabled) return { skipped: "desligado" };
   if (!withinOutreachHours()) return { skipped: "fora do horário" };
   const [{ today, last }] = await sql`
@@ -159,6 +203,7 @@ async function sendOutreach(settings: AutomationSettings): Promise<Record<string
     }
     const sent = await sendEvolutionText(sql, item.contact_phone, text, { automation: "outreach", kind: item.kind, quote_id: item.quote_id });
     if (sent.ok) {
+      budget--;
       await sql`update melhoraco.whatsapp_outreach set status = 'enviada', sent_at = now(), error = null where id = ${item.id}`;
       await sql`update melhoraco.quotes set last_follow_up = now() where id = ${item.quote_id}`;
       return { sent: item.kind, quote_id: item.quote_id };
@@ -207,6 +252,7 @@ async function talkingSince(phone: string, interval: string): Promise<boolean> {
 
 /** Pós-venda: 24h depois de entrar em "Pós venda", pede foto, avaliação e passa o cupom de indicação. */
 async function sendPostsale(settings: AutomationSettings): Promise<Record<string, unknown>> {
+  if (budget <= 0) return { skipped: "limite por hora" };
   if (!settings.postsale_enabled) return { skipped: "desligado" };
   if (!withinOutreachHours()) return { skipped: "fora do horário" };
   const candidates = await sql`
@@ -226,6 +272,7 @@ async function sendPostsale(settings: AutomationSettings): Promise<Record<string
     if (!text) continue;
     const sent = await sendEvolutionText(sql, phone, text, { automation: "postsale", quote_id: q.id });
     if (sent.ok) {
+      budget--;
       await sql`update melhoraco.quotes set postsale_sent_at = now() where id = ${q.id}`;
       return { sent: q.id };
     }
@@ -236,6 +283,7 @@ async function sendPostsale(settings: AutomationSettings): Promise<Record<string
 
 /** Abriu o link de pagamento há 2h (até 2 dias) e não pagou: um lembrete só. */
 async function sendPayReminder(settings: AutomationSettings): Promise<Record<string, unknown>> {
+  if (budget <= 0) return { skipped: "limite por hora" };
   if (!settings.pay_reminder_enabled) return { skipped: "desligado" };
   if (!withinOutreachHours()) return { skipped: "fora do horário" };
   const candidates = await sql`
@@ -255,6 +303,7 @@ async function sendPayReminder(settings: AutomationSettings): Promise<Record<str
     const text = fillTemplate(settings.pay_reminder_text, firstName(q.name)).replace(/\{link\}/g, () => link);
     const sent = await sendEvolutionText(sql, phone, text, { automation: "pay_reminder", quote_id: q.id });
     if (sent.ok) {
+      budget--;
       await sql`update melhoraco.quotes set pay_reminder_sent_at = now() where id = ${q.id}`;
       return { sent: q.id };
     }
@@ -265,6 +314,7 @@ async function sendPayReminder(settings: AutomationSettings): Promise<Record<str
 
 /** Avisos de andamento do pedido (pago, em produção, entregue), da fila preenchida pelo banco. */
 async function sendStatusUpdates(settings: AutomationSettings): Promise<Record<string, unknown>> {
+  if (budget <= 0) return { skipped: "limite por hora" };
   if (!settings.status_notify_enabled) return { skipped: "desligado" };
   if (!withinSendingHours()) return { skipped: "fora do horário" };
   // Mudanças antigas (mais de 3 dias) ou de pedidos antigos não viram mensagem.
@@ -292,7 +342,8 @@ async function sendStatusUpdates(settings: AutomationSettings): Promise<Record<s
     const sent = await sendEvolutionText(sql, phone, fillTemplate(template, firstName(it.name)), { automation: `status_${it.event}`, quote_id: it.quote_id });
     await sql`update melhoraco.whatsapp_status_queue set status = ${sent.ok ? "enviada" : "falhou"}, sent_at = now(),
       error = ${sent.ok ? null : sent.error} where id = ${it.id}`;
-    if (sent.ok) sentCount++;
+    if (sent.ok) { sentCount++; budget--; }
+    if (budget <= 0) break;
     await sleep(5000);
   }
   return { sent: sentCount };
@@ -300,6 +351,7 @@ async function sendStatusUpdates(settings: AutomationSettings): Promise<Record<s
 
 /** Pedido feito no site (quiz/LP) sem conversa no WhatsApp: 5 min depois, o robô chama com o link de pagamento. */
 async function sendSiteFollowup(settings: AutomationSettings): Promise<Record<string, unknown>> {
+  if (budget <= 0) return { skipped: "limite por hora" };
   if (!settings.site_followup_enabled) return { skipped: "desligado" };
   if (!withinSendingHours()) return { skipped: "fora do horário" };
   const candidates = await sql`
@@ -328,6 +380,7 @@ async function sendSiteFollowup(settings: AutomationSettings): Promise<Record<st
     const sent = await sendEvolutionText(sql, phone, text, { automation: "site_followup", quote_id: q.id });
     await sql`update melhoraco.quotes set site_followup_at = now() where id = ${q.id}`;
     if (!sent.ok) return { failed: q.id, error: sent.error };
+    budget--;
     // Número como o WhatsApp devolve (muitos sem o 9 extra), para o robô reconhecer a resposta.
     const [jid] = await sql`
       select split_part(raw->'response'->'key'->>'remoteJid', '@', 1) as phone from melhoraco.whatsapp_messages
