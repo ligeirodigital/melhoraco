@@ -61,6 +61,8 @@ export interface AutomationSettings {
   pix_receipt_enabled: boolean;
   pix_receipt_reply_text: string;
   install_quote_text: string;
+  catchup_enabled?: boolean;
+  catchup_hold_text?: string;
 }
 
 /** Instalação em Fortaleza (mesmo valor da página do orçamento e da resposta pronta). */
@@ -573,3 +575,53 @@ export function pixLinkClosingMessage(total: number, link: string): string {
 export function cardClosingMessage(total: number, link: string): string {
   return `Fechado! 🙌\nTotal: *${brlShort(total)}*, em até 3x de ${brlShort(total / 3)} sem juros.\nLink de pagamento: ${link}\n\nEnquanto isso, me passa o endereço completo com ponto de referência?`;
 }
+
+// ---------------------------------------------------------------------------------------------
+// Retomada: cliente que escreveu e ficou sem resposta (WhatsApp desconectado, mensagem chegou
+// atrasada, conversa que o atendente começou e não respondeu). O cron decide quem retomar.
+
+/** Espera mínima antes de o robô retomar (dá tempo de o atendente responder). */
+export const CATCHUP_MIN_WAIT_MIN = 15;
+/** Contato novo só é retomado até 3 dias depois; quem tem lead ou orçamento aberto, até 7 dias. */
+export const CATCHUP_MAX_AGE_NEW_H = 72;
+export const CATCHUP_MAX_AGE_H = 7 * 24;
+
+/**
+ * lead: já é lead do robô (continua o roteiro) · novo: primeira conversa (abertura e orçamento) ·
+ * orcamento: conversa do atendente com orçamento pendente (o robô assume) · pedido: pedido aprovado
+ * em andamento (o robô só avisa que viu e chama a equipe).
+ */
+export type CatchupKind = "lead" | "novo" | "orcamento" | "pedido";
+
+export interface CatchupFacts {
+  lastIn: string;               // última mensagem do cliente
+  lastOut: string | null;       // última mensagem da loja (robô ou atendente)
+  handledIn: string | null;     // última mensagem do cliente já retomada
+  isLead: boolean;
+  leadStopReason: string | null; // null = lead ativo
+  hadBefore: boolean;           // já conversava com a loja antes destas mensagens
+  knownClient: boolean;
+  openQuote: "pendente" | "aprovado" | null;
+}
+
+/** Quem o robô deve retomar e como; null = não mexe (respondido, cedo demais, velho demais ou pessoal). */
+export function catchupKind(f: CatchupFacts, now = new Date()): CatchupKind | null {
+  const lastIn = t(f.lastIn);
+  if (f.lastOut && t(f.lastOut) >= lastIn) return null; // a loja já respondeu
+  if (f.handledIn && t(f.handledIn) >= lastIn) return null; // já retomado
+  const ageMin = (now.getTime() - lastIn) / 60_000;
+  if (ageMin < CATCHUP_MIN_WAIT_MIN || ageMin > CATCHUP_MAX_AGE_H * 60) return null;
+  if (f.leadStopReason === "cliente pediu para parar") return null;
+  if (f.isLead && !f.leadStopReason) return "lead";
+  if (f.openQuote === "aprovado") return "pedido";
+  if (f.openQuote === "pendente") return "orcamento";
+  if (!f.isLead && !f.hadBefore && !f.knownClient && ageMin <= CATCHUP_MAX_AGE_NEW_H * 60) return "novo";
+  return null;
+}
+
+/** Ordem de atendimento: quem já está em negociação primeiro; dentro do grupo, quem espera há mais tempo. */
+export function catchupPriority(kind: CatchupKind): number {
+  return kind === "lead" || kind === "orcamento" ? 0 : kind === "pedido" ? 1 : 2;
+}
+
+export const DEFAULT_CATCHUP_HOLD_TEXT = "Oi{nome}! Desculpa a demora 🙏 Vi sua mensagem e já te respondo por aqui.";

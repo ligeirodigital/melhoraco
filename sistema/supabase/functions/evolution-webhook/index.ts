@@ -249,7 +249,11 @@ async function handlePixReceipt(phone: string, waId: string, waMessage: { key: u
  * ou com palavra de interesse. Registra o lead, cria o orçamento e manda a resposta automática
  * (cada parte só se estiver ligada na tela de Automação).
  */
-async function handleInbound(phone: string, pushName: string | null, text: string | null, raw: any, waId: string, type: string) {
+/**
+ * since: retomada (replay) de um bloco de mensagens que ficou sem resposta; só conta como "já
+ * conversava antes" o que veio antes do bloco.
+ */
+async function handleInbound(phone: string, pushName: string | null, text: string | null, raw: any, waId: string, type: string, opts: { since?: string } = {}) {
   if (phone.startsWith("lid:")) return;
   const [settings] = await sql`select * from melhoraco.whatsapp_automation where id = 1` as unknown as AutomationSettings[];
   if (!settings) return;
@@ -267,7 +271,9 @@ async function handleInbound(phone: string, pushName: string | null, text: strin
     return;
   }
 
-  const [{ n }] = await sql`select count(*)::int as n from melhoraco.whatsapp_messages where contact_phone = ${phone} and wa_message_id <> ${waId}`;
+  const [{ n }] = opts.since
+    ? await sql`select count(*)::int as n from melhoraco.whatsapp_messages where contact_phone = ${phone} and (direction = 'out' or sent_at < ${opts.since})`
+    : await sql`select count(*)::int as n from melhoraco.whatsapp_messages where contact_phone = ${phone} and wa_message_id <> ${waId}`;
   if (n > 0) return; // já conversava antes: não é lead novo
   const key = phone.slice(-8);
   const [known] = await sql`select id from melhoraco.clients where right(regexp_replace(coalesce(phone, ''), '[^0-9]', '', 'g'), 8) = ${key} limit 1`;
@@ -844,6 +850,94 @@ async function autoClosing(lead: any, phone: string, method: "pix" | "cartao", q
   }
 }
 
+/** Áudio vira texto (Groq); foto vai para as fotos do cliente e é conferida como comprovante Pix. */
+async function prepareInbound(phone: string, d: any, type: string, text: string | null, media = true): Promise<{ kind: string; body: string | null }> {
+  let kind = type;
+  let body = text;
+  if (type === "audio" && !d.transcript) {
+    // Transcreve o áudio e trata como mensagem escrita; sem transcrição, segue como áudio.
+    const transcript = await transcribeWhatsAppAudio(sql, { key: d.key, message: d.message }, d.message?.audioMessage?.seconds);
+    if (transcript) {
+      kind = "text";
+      body = transcript;
+      await sql`
+        update melhoraco.whatsapp_messages
+        set body = ${`🎤 ${transcript}`}, raw = raw || ${sql.json({ transcript })}
+        where wa_message_id = ${d.key.id}`;
+    }
+  } else if (type === "audio" && d.transcript) {
+    kind = "text";
+    body = d.transcript;
+  }
+  if (type === "image" && media) {
+    await saveCustomerPhoto(phone, d.key.id, d.message?.imageMessage?.caption ?? null, { key: d.key, message: d.message }).catch((e) => console.error("photo", e));
+    await handlePixReceipt(phone, d.key.id, { key: d.key, message: d.message }).catch((e) => console.error("pix-receipt", e));
+  }
+  return { kind, body };
+}
+
+/**
+ * Orçamento em aberto de um contato que ainda não é lead (conversa que o atendente começou): vira
+ * lead ligado ao orçamento para o robô continuar. Lead parado só por idade volta a ser acompanhado.
+ */
+async function adoptLead(phone: string, pushName: string | null): Promise<boolean> {
+  const [q] = await sql`
+    select q.id, q.client_id from melhoraco.quotes q join melhoraco.clients c on c.id = q.client_id
+    where right(regexp_replace(coalesce(c.phone, ''), '[^0-9]', '', 'g'), 8) = ${phone.slice(-8)}
+      and q.status = 'pendente' and q.created_at > now() - interval '30 days'
+    order by q.created_at desc limit 1`;
+  if (!q) return false;
+  await sql`
+    insert into melhoraco.whatsapp_leads (contact_phone, contact_name, first_text, from_ad, client_id, quote_id, auto_reply_at)
+    values (${phone}, ${pushName}, '[retomado pelo robô]', false, ${q.client_id}, ${q.id}, now())
+    on conflict (contact_phone) do update set stopped_at = null, stop_reason = null,
+      quote_id = coalesce(melhoraco.whatsapp_leads.quote_id, excluded.quote_id),
+      client_id = coalesce(melhoraco.whatsapp_leads.client_id, excluded.client_id)
+    where melhoraco.whatsapp_leads.stop_reason = 'mais de 14 dias' or melhoraco.whatsapp_leads.stopped_at is null`;
+  return true;
+}
+
+/**
+ * Retomada (chamada pelo cron): pega as mensagens do cliente que ficaram sem resposta (depois da
+ * última mensagem da loja, até 7 dias) e passa pelo robô como se tivessem acabado de chegar, juntas.
+ * Devolve quantas mensagens a loja mandou para o contato durante a retomada.
+ */
+async function replayUnanswered(phone: string, adopt: boolean): Promise<{ sent: number; messages: number }> {
+  const started = new Date().toISOString();
+  const burst = await sql`
+    select wa_message_id, message_type, body, contact_name, sent_at, raw,
+      created_at - sent_at > interval '10 minutes' as late
+    from melhoraco.whatsapp_messages
+    where contact_phone = ${phone} and direction = 'in' and sent_at > now() - interval '7 days'
+      and message_type not in ('reaction', 'protocol')
+      and sent_at > coalesce((select max(sent_at) from melhoraco.whatsapp_messages where contact_phone = ${phone} and direction = 'out'), '-infinity')
+    order by sent_at`;
+  if (!burst.length) return { sent: 0, messages: 0 };
+  const texts: string[] = [];
+  let kind = "unknown";
+  let firstAd: any = null;
+  for (const m of burst) {
+    const d = m.raw ?? {};
+    if (!d.key) d.key = { id: m.wa_message_id };
+    // Foto que chegou na hora já foi tratada pelo webhook; só as atrasadas (queda) passam agora.
+    const prepared = await prepareInbound(phone, d, m.message_type, m.body, !!m.late);
+    if (prepared.body && !/^\[(imagem|vídeo|figurinha|áudio)\]$/.test(prepared.body)) texts.push(prepared.body);
+    kind = prepared.kind;
+    if (!firstAd && adInfo(d)) firstAd = d;
+  }
+  const last = burst[burst.length - 1];
+  const pushName = [...burst].reverse().find((m: any) => m.contact_name)?.contact_name ?? null;
+  if (adopt) await adoptLead(phone, pushName);
+  const text = texts.join("\n").slice(0, 1000) || last.body;
+  await handleInbound(phone, pushName, text, firstAd ?? last.raw ?? {}, last.wa_message_id, texts.length ? "text" : kind, {
+    since: new Date(burst[0].sent_at).toISOString(),
+  });
+  const [{ n }] = await sql`
+    select count(*)::int as n from melhoraco.whatsapp_messages
+    where contact_phone = ${phone} and direction = 'out' and sent_at >= ${started}`;
+  return { sent: n, messages: burst.length };
+}
+
 const STATUS: Record<string, string> = {
   ERROR: "failed", PENDING: "sent", SERVER_ACK: "sent", DELIVERY_ACK: "delivered", READ: "read", PLAYED: "read",
   "0": "failed", "1": "sent", "2": "sent", "3": "delivered", "4": "read", "5": "read",
@@ -857,6 +951,19 @@ Deno.serve(async (req) => {
 
   let payload: any;
   try { payload = await req.json(); } catch { return new Response("bad json", { status: 400 }); }
+
+  // Retomada pedida pelo cron (mesmo segredo do webhook). Não entra no log de eventos da Evolution.
+  if (payload?.event === "melhoraco.replay") {
+    const phone = String(payload.phone ?? "");
+    if (!phone || phone.startsWith("lid:")) return new Response(JSON.stringify({ error: "phone" }), { status: 400 });
+    try {
+      const out = await replayUnanswered(phone, !!payload.adopt);
+      return new Response(JSON.stringify({ ok: true, ...out }), { headers: { "Content-Type": "application/json" } });
+    } catch (e) {
+      console.error("replay", e);
+      return new Response(JSON.stringify({ ok: false, error: String(e) }), { status: 500, headers: { "Content-Type": "application/json" } });
+    }
+  }
 
   let error: string | null = null;
   try {
@@ -878,26 +985,10 @@ Deno.serve(async (req) => {
                   ${fromMe ? "sent" : null}, to_timestamp(${ts}), ${sql.json(d)})
           on conflict (wa_message_id) do nothing`;
         // Só mensagens novas (não as de sincronização) disparam a automação.
+        // Mensagens atrasadas (sincronização depois de uma queda) ficam para a retomada do cron.
         if (!fromMe && Date.now() / 1000 - ts < 600) {
           const job = (async () => {
-            let kind = type;
-            let body = text;
-            if (type === "audio") {
-              // Transcreve o áudio (Groq) e trata como mensagem escrita; sem transcrição, segue como áudio.
-              const transcript = await transcribeWhatsAppAudio(sql, { key: d.key, message: d.message }, d.message?.audioMessage?.seconds);
-              if (transcript) {
-                kind = "text";
-                body = transcript;
-                await sql`
-                  update melhoraco.whatsapp_messages
-                  set body = ${`🎤 ${transcript}`}, raw = raw || ${sql.json({ transcript })}
-                  where wa_message_id = ${d.key.id}`;
-              }
-            }
-            if (type === "image") {
-              await saveCustomerPhoto(phone, d.key.id, d.message?.imageMessage?.caption ?? null, { key: d.key, message: d.message }).catch((e) => console.error("photo", e));
-              await handlePixReceipt(phone, d.key.id, { key: d.key, message: d.message }).catch((e) => console.error("pix-receipt", e));
-            }
+            const { kind, body } = await prepareInbound(phone, d, type, text);
             await handleInbound(phone, d.pushName ?? null, body, d, d.key.id, kind);
           })().catch((e) => console.error("automation", e));
           if (typeof EdgeRuntime !== "undefined") EdgeRuntime.waitUntil(job); else await job;

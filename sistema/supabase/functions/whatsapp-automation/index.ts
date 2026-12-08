@@ -14,6 +14,7 @@
 // celular da equipe quando um cliente espera resposta há mais de N minutos (seg–sáb 8h–19h).
 import postgres from "npm:postgres@3.4.4";
 import {
+  catchupKind, catchupPriority, DEFAULT_CATCHUP_HOLD_TEXT, type CatchupKind,
   desiredNumberFromNotes, dueStep, fillTemplate, fillVars, firstName, isQuoteMessage, quoteValues, renderOutreach, renderPostsale,
   renderSiteFollowup, withinOutreachHours,
   withinSendingHours, withoutPhotoLine,
@@ -27,7 +28,7 @@ const sql = postgres(Deno.env.get("SUPABASE_DB_URL")!, { max: 1, prepare: false 
 const MAX_PER_RUN = 1;            // follow-ups por rodada (o cron roda a cada 10 min)
 const MAX_PROACTIVE_PER_HOUR = 8; // todas as mensagens que o robô manda por conta própria
 const PAUSE_AFTER_LOGOUT_MIN = 60;
-const PROACTIVE_RE = "^((abertura|orcamento)[123]|outreach|postsale|pay_reminder|site_followup|status_.*)$";
+const PROACTIVE_RE = "^((abertura|orcamento)[123]|outreach|postsale|pay_reminder|site_followup|status_.*|catchup_hold)$";
 let budget = 0; // mensagens que ainda cabem nesta hora (calculado a cada rodada)
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -56,18 +57,22 @@ Deno.serve(async (req) => {
                 and created_at > now() - make_interval(mins => ${PAUSE_AFTER_LOGOUT_MIN}::int)) as logged_out,
       (select count(*)::int from melhoraco.whatsapp_messages
         where direction = 'out' and sent_at > now() - interval '1 hour'
-          and raw->>'automation' ~ ${PROACTIVE_RE}) as last_hour`;
+          and raw->>'automation' ~ ${PROACTIVE_RE})
+      + (select count(*)::int from melhoraco.whatsapp_catchup
+          where handled_at > now() - interval '1 hour' and sent > 0) as last_hour`;
   // Sem orçamento de envio, nenhuma rotina manda mensagem; o aviso de cliente esperando (push) continua.
   const blocked = guard.logged_out ? "pausa após desconexão (401)"
     : guard.watchdog && guard.watchdog !== "ok" ? `conexão ${guard.watchdog}` : null;
   budget = blocked ? 0 : Math.max(0, MAX_PROACTIVE_PER_HOUR - guard.last_hour);
+  // Primeiro quem escreveu e ficou sem resposta (queda do WhatsApp, atendente ocupado); depois o resto.
+  const catchup = await sendCatchup(settings).catch((e) => ({ error: String(e) }));
   const outreach = await sendOutreach(settings).catch((e) => ({ error: String(e) }));
   const postsale = await sendPostsale(settings).catch((e) => ({ error: String(e) }));
   const payReminder = await sendPayReminder(settings).catch((e) => ({ error: String(e) }));
   const siteFollowup = await sendSiteFollowup(settings).catch((e) => ({ error: String(e) }));
   const waitingAlert = await sendWaitingAlert(settings).catch((e) => ({ error: String(e) }));
   const statusUpdates = await sendStatusUpdates(settings).catch((e) => ({ error: String(e) }));
-  Object.assign(outreach, { postsale, payReminder, siteFollowup, waitingAlert, statusUpdates });
+  Object.assign(outreach, { catchup, postsale, payReminder, siteFollowup, waitingAlert, statusUpdates });
   if (blocked || budget <= 0) return json({ ok: true, skipped: blocked ?? "limite por hora", last_hour: guard.last_hour, outreach });
   if (!settings.followup_enabled) return json({ ok: true, skipped: "follow-up desligado", outreach });
   if (!withinSendingHours()) return json({ ok: true, skipped: "fora do horário", outreach });
@@ -395,7 +400,11 @@ async function sendSiteFollowup(settings: AutomationSettings): Promise<Record<st
   return { skipped: "nada pendente" };
 }
 
-/** Cliente esperando resposta há mais de N minutos (seg–sáb 8h–19h): aviso no celular da equipe, uma vez por mensagem. */
+/**
+ * Cliente esperando resposta há mais de N minutos (seg–sáb 8h–19h): aviso no celular da equipe, uma vez
+ * por mensagem. Olha os últimos 3 dias: mensagem da noite, do domingo ou que chegou atrasada depois de
+ * uma queda do WhatsApp também avisa.
+ */
 async function sendWaitingAlert(settings: AutomationSettings): Promise<Record<string, unknown>> {
   if (!settings.waiting_alert_enabled) return { skipped: "desligado" };
   if (!withinSendingHours() || new Date(Date.now() - 3 * 3_600_000).getUTCHours() >= 19) return { skipped: "fora do horário" };
@@ -404,7 +413,8 @@ async function sendWaitingAlert(settings: AutomationSettings): Promise<Record<st
     with last as (
       select distinct on (contact_phone) contact_phone, direction, sent_at, contact_name
       from melhoraco.whatsapp_messages
-      where sent_at > now() - interval '3 hours' and contact_phone not like 'lid:%'
+      where sent_at > now() - interval '3 days' and contact_phone not like 'lid:%'
+        and message_type not in ('reaction', 'protocol')
       order by contact_phone, sent_at desc
     )
     select l.contact_phone, l.sent_at,
@@ -428,4 +438,111 @@ async function sendWaitingAlert(settings: AutomationSettings): Promise<Record<st
       on conflict (contact_phone) do update set last_in_at = excluded.last_in_at, alerted_at = now()`;
   }
   return { alerted: waiting.length };
+}
+
+/**
+ * Retomada: cliente que escreveu e está sem resposta há 15 min ou mais (até 7 dias). O robô passa as
+ * mensagens pelo atendimento automático como se tivessem acabado de chegar (webhook, modo replay):
+ * lead continua o roteiro, contato novo recebe a abertura, conversa do atendente com orçamento pendente
+ * vira lead. Se o robô não souber responder (ou for pedido em andamento), manda "vi sua mensagem" e
+ * avisa a equipe no celular. Contato pessoal (sem lead nem orçamento) fica de fora.
+ * Um contato por rodada, dentro do limite por hora, nunca logo depois de uma queda (401).
+ */
+async function sendCatchup(settings: AutomationSettings): Promise<Record<string, unknown>> {
+  if (settings.catchup_enabled === false) return { skipped: "desligado" };
+  if (budget <= 0) return { skipped: "limite por hora" };
+  if (!withinSendingHours()) return { skipped: "fora do horário" };
+  const rows = await sql`
+    with last as (
+      select distinct on (contact_phone) contact_phone, direction, sent_at
+      from melhoraco.whatsapp_messages
+      where sent_at > now() - interval '7 days' and contact_phone not like 'lid:%'
+        and message_type not in ('reaction', 'protocol')
+      order by contact_phone, sent_at desc
+    )
+    select l.contact_phone, l.sent_at as last_in,
+      (select max(sent_at) from melhoraco.whatsapp_messages m where m.contact_phone = l.contact_phone and m.direction = 'out') as last_out,
+      wl.contact_phone is not null as is_lead, wl.stop_reason, wl.stopped_at, wl.contact_name as lead_name,
+      exists (select 1 from melhoraco.whatsapp_messages m where m.contact_phone = l.contact_phone
+              and (m.direction = 'out' or m.sent_at < now() - interval '72 hours')) as had_before,
+      exists (select 1 from melhoraco.clients c
+              where right(regexp_replace(coalesce(c.phone, ''), '[^0-9]', '', 'g'), 8) = right(l.contact_phone, 8)) as known_client,
+      (select q.status from melhoraco.quotes q join melhoraco.clients c on c.id = q.client_id
+        where right(regexp_replace(coalesce(c.phone, ''), '[^0-9]', '', 'g'), 8) = right(l.contact_phone, 8)
+          and ((q.status = 'pendente' and q.created_at > now() - interval '30 days')
+            or (q.status = 'aprovado' and q.created_at > now() - interval '60 days' and q.pos_venda_at is null))
+        order by (q.status = 'aprovado') desc, q.created_at desc limit 1) as open_quote,
+      (select m.contact_name from melhoraco.whatsapp_messages m where m.contact_phone = l.contact_phone
+         and m.contact_name is not null order by m.sent_at desc limit 1) as push_name,
+      c.last_in_at as handled_in, c.hold_at
+    from last l
+    left join melhoraco.whatsapp_leads wl on wl.contact_phone = l.contact_phone
+    left join melhoraco.whatsapp_catchup c on c.contact_phone = l.contact_phone
+    where l.direction = 'in' and l.sent_at < now() - interval '15 minutes'
+    order by l.sent_at
+    limit 200`;
+  const due = rows
+    .map((r) => ({
+      r,
+      kind: catchupKind({
+        lastIn: iso(r.last_in)!, lastOut: iso(r.last_out), handledIn: iso(r.handled_in),
+        isLead: r.is_lead, leadStopReason: r.stopped_at ? (r.stop_reason ?? "parado") : null,
+        hadBefore: r.had_before, knownClient: r.known_client, openQuote: r.open_quote ?? null,
+      }),
+    }))
+    .filter((x): x is { r: typeof rows[number]; kind: CatchupKind } => !!x.kind)
+    .sort((a, b) => catchupPriority(a.kind) - catchupPriority(b.kind));
+  if (!due.length) return { skipped: "ninguém sem resposta" };
+
+  const { r, kind } = due[0];
+  const phone: string = r.contact_phone;
+  // Marca antes de tentar: se der erro, não fica repetindo o mesmo contato a cada rodada.
+  await sql`
+    insert into melhoraco.whatsapp_catchup (contact_phone, last_in_at, handled_at, kind, sent)
+    values (${phone}, ${r.last_in}, now(), ${kind}, 0)
+    on conflict (contact_phone) do update set last_in_at = excluded.last_in_at, handled_at = now(), kind = excluded.kind, sent = 0, result = null`;
+
+  let sent = 0;
+  let result = "";
+  if (kind !== "pedido") {
+    const replay = await callReplay(phone, kind === "orcamento");
+    sent = replay.sent ?? 0;
+    result = replay.error ? `erro: ${replay.error}` : `robô respondeu ${sent}`;
+  }
+  if (sent === 0 && kind !== "novo") {
+    // O robô não soube responder: avisa que viu (no máximo 1 vez por dia) e chama a equipe.
+    const recentHold = r.hold_at && Date.now() - new Date(r.hold_at).getTime() < 24 * 3_600_000;
+    if (!recentHold) {
+      const text = fillTemplate(settings.catchup_hold_text?.trim() || DEFAULT_CATCHUP_HOLD_TEXT, firstName(r.lead_name ?? r.push_name));
+      const hold = await sendEvolutionText(sql, phone, text, { automation: "catchup_hold", kind });
+      if (hold.ok) {
+        sent = 1;
+        await sql`update melhoraco.whatsapp_catchup set hold_at = now() where contact_phone = ${phone}`;
+      }
+      result += hold.ok ? " · avisou que viu" : ` · aviso falhou: ${hold.error}`;
+    }
+    const name = (r.lead_name ?? r.push_name ?? "").trim().split(/\s+/)[0] || "cliente";
+    await sql`select melhoraco.notify_push('waiting_customers', ${sql.json({ count: 1, minutes: 15, names: [name], phone })})`;
+  }
+  if (sent > 0) budget--;
+  await sql`update melhoraco.whatsapp_catchup set sent = ${sent}, result = ${result.trim()} where contact_phone = ${phone}`;
+  return { phone, kind, sent, result: result.trim(), waiting: due.length };
+}
+
+/** Chama o webhook em modo replay (é lá que mora o atendimento automático). */
+async function callReplay(phone: string, adopt: boolean): Promise<{ sent?: number; error?: string }> {
+  const s = await appSecret(sql, "evolution_webhook_secret");
+  if (!s) return { error: "sem segredo do webhook" };
+  try {
+    const res = await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/melhoraco-evolution-webhook?s=${encodeURIComponent(s)}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ event: "melhoraco.replay", phone, adopt }),
+    });
+    const out = await res.json().catch(() => ({}));
+    if (!res.ok) return { error: out?.error ?? `HTTP ${res.status}` };
+    return { sent: Number(out.sent) || 0 };
+  } catch (e) {
+    return { error: String(e) };
+  }
 }
