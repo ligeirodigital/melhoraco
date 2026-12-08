@@ -373,24 +373,9 @@ const QuotePortal = ({ quote: initialQuote }: { quote: PublicQuote }) => {
 
             <p className="text-slate-600 leading-relaxed mb-10 max-w-xl">
               {canCheckout
-                ? "Seu orçamento está pronto. Confira o endereço e finalize o pedido aqui mesmo."
+                ? "Seu orçamento está pronto. Confira os itens, escolha a entrega e finalize o pagamento aqui mesmo."
                 : "Confira abaixo os detalhes do seu pedido."}
             </p>
-
-            {canCheckout && (
-              <div id="fechar-pedido" className="scroll-mt-6">
-                <PublicCheckoutCard
-                  quote={quote}
-                  total={total}
-                  onUpdated={reloadQuote}
-                  onPayNow={startInfinityPay}
-                  onPayOnDelivery={() => {
-                    setIsSigning(true);
-                    setTimeout(() => document.getElementById("acoes")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
-                  }}
-                />
-              </div>
-            )}
 
             {/* Metadata grid — durante o fechamento, endereço e prazo ficam no card acima */}
             {!canCheckout && <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-10">
@@ -415,7 +400,7 @@ const QuotePortal = ({ quote: initialQuote }: { quote: PublicQuote }) => {
             {/* Items */}
             <div className="space-y-6">
               <div className="border-b border-slate-100 pb-2 flex items-center justify-between">
-                <h3 className="text-xs font-bold text-slate-400 uppercase tracking-[0.2em]">Itens do Orçamento</h3>
+                <h3 className="text-xs font-bold text-slate-400 uppercase tracking-[0.2em]">{canCheckout ? "1 · Seu orçamento" : "Itens do Orçamento"}</h3>
                 <span className="text-xs font-bold text-slate-500">
                   {quote.quote_items?.length} {quote.quote_items?.length === 1 ? 'item' : 'itens'}
                 </span>
@@ -474,6 +459,22 @@ const QuotePortal = ({ quote: initialQuote }: { quote: PublicQuote }) => {
 
               <UpsellSection quoteId={quote.id} token={(quote as any).client_view_token} />
             </div>
+
+            {/* Depois do orçamento: entrega e serviços extras, e por último o pagamento */}
+            {canCheckout && (
+              <div id="fechar-pedido" className="scroll-mt-6 mt-10">
+                <PublicCheckoutCard
+                  quote={quote}
+                  total={total}
+                  onUpdated={reloadQuote}
+                  onPayNow={startInfinityPay}
+                  onPayOnDelivery={() => {
+                    setIsSigning(true);
+                    setTimeout(() => document.getElementById("acoes")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+                  }}
+                />
+              </div>
+            )}
           </div>
 
           {/* Dark Sidebar Summary */}
