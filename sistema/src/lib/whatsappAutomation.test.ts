@@ -29,6 +29,8 @@ import {
   matchesKeywords,
   withinSendingHours,
   parseSizedHouse,
+  quotePageUrl,
+  withCheckoutLink,
   houseNumberInSentence,
   renderSizeQuote,
   renderDeposit,
@@ -258,6 +260,7 @@ describe("tamanhos, sinal e IA", () => {
     expect(parseSizedHouse("7630 20cm")).toEqual({ numero: "7630", size: 20 });
     expect(parseSizedHouse("casa 245 de 30 cm")).toEqual({ numero: "245", size: 30 });
     expect(parseSizedHouse("7630")).toBeNull();
+    expect(parseSizedHouse("866 15cm")).toEqual({ numero: "866", size: 15 });
     expect(parseSizedHouse("20cm e 30cm 12")).toBeNull();
   });
   it("orçamento sob medida", () => {
@@ -312,5 +315,19 @@ describe("houseNumberInSentence", () => {
     expect(houseNumberInSentence("parcela em 3x?")).toBeNull();
     expect(houseNumberInSentence("tem preto?")).toBeNull();
     expect(houseNumberInSentence("245 em 20cm ou 30cm?")).toBeNull();
+  });
+});
+
+describe("link do orçamento no WhatsApp", () => {
+  it("troca a pergunta do fim pelo link da página", () => {
+    const link = quotePageUrl("q1", "tok");
+    expect(link).toBe("https://melhoraco.vercel.app/sistema/p/q_q1_tok");
+    const out = withCheckoutLink("Total: por *R$ 240*\n\nPrefere Pix ou cartão?", link);
+    expect(out).not.toMatch(/Prefere Pix/);
+    expect(out).toContain("Pix ou cartão, entrega ou retirada");
+    expect(out.endsWith(link)).toBe(true);
+  });
+  it("sem a pergunta, acrescenta o link no fim", () => {
+    expect(withCheckoutLink("Total: *R$ 340*", "L")).toBe("Total: *R$ 340*\n\n👉 Feche agora pelo link (Pix ou cartão, entrega ou retirada):\nL");
   });
 });

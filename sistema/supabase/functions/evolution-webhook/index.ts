@@ -5,7 +5,7 @@ import postgres from "npm:postgres@3.4.4";
 import {
   adInfo, brlShort, brlToNumber, cardClosingMessage, detectInstallChoice, detectPayChoice, detectSizeUpgrade, digitItems, INSTALL_FEE, fillFaqAnswer, fillTemplate, firstName,
   isStopRequest, matchesKeywords, matchFaq, parseHouseNumber, pixLinkClosingMessage, QUOTE_MARKER, quoteValues,
-  houseNumberInSentence, parseAiAnswer, parseSizedHouse, referralCandidates, referralLine, renderDeposit, renderHousesQuote, renderInstallQuote, renderSizeQuote, withUpsell,
+  houseNumberInSentence, parseAiAnswer, parseSizedHouse, quotePageUrl, withCheckoutLink, referralCandidates, referralLine, renderDeposit, renderHousesQuote, renderInstallQuote, renderSizeQuote, withUpsell,
   type AutomationSettings,
 } from "../_shared/whatsappAutomation.ts";
 import { appSecret, sendEvolutionMedia, sendEvolutionText } from "../_shared/evolutionSend.ts";
@@ -353,9 +353,14 @@ async function handleLeadMessage(lead: any, phone: string, type: string, text: s
     }
   }
 
+  // Número com tamanho: orçamento completo nesse tamanho, já com o link da página para fechar.
+  // Só o número: orçamento de 15cm (promoção), também com o link; 20/30cm depois refaz o orçamento.
   const sized = parseSizedHouse(text);
   if (sized) {
-    if (settings.auto_price_enabled) await autoSizePrice(lead, phone, sized.numero, sized.size, quoteMsg, settings);
+    if (settings.auto_price_enabled) {
+      if (sized.size === 15) await autoPrice(lead, phone, sized.numero, quoteMsg, settings);
+      else await autoSizePrice(lead, phone, sized.numero, sized.size, quoteMsg, settings);
+    }
     return;
   }
 
@@ -437,7 +442,7 @@ async function handleLeadMessage(lead: any, phone: string, type: string, text: s
  * (somando as casas) e refaz os itens do orçamento, um por algarismo. Mesmo número de novo → nada.
  * Se o atendente já mandou um orçamento feito à mão, não mexe.
  */
-async function autoPrice(lead: any, phone: string, numero: string, quoteMsg: { automation: string | null } | null, settings: AutomationSettings) {
+async function autoPrice(lead: any, phone: string, numero: string, quoteMsg: { automation: string | null } | null, settings: AutomationSettings, withLink = true) {
   const houses: string[] = lead.houses ?? [];
   if (houses.includes(numero)) return; // mesmo número: não faz nada
   if (quoteMsg && quoteMsg.automation !== "auto_price") return; // orçamento do atendente: é com ele
@@ -467,30 +472,46 @@ async function autoPrice(lead: any, phone: string, numero: string, quoteMsg: { a
   let body = renderHousesQuote(settings.price_quote_text, next, unit, full, p20?.price ? Number(p20.price) : null);
   const referralTotal = lead.referral_code ? Math.round(next.join("").length * unit * 90) / 100 : null;
   if (lead.referral_code && referralTotal) body += `\n\n${referralLine(lead.referral_code, referralTotal)}`;
-  const sent = await sendEvolutionText(sql, phone, body, { automation: "auto_price", numero, houses: next });
+  // Itens primeiro: o link do orçamento tem que abrir com o pedido já certo.
+  let itemsOk = false;
+  if (lead.quote_id) {
+    try {
+      // Só refaz os itens se o orçamento ainda tem apenas itens do robô (15cm); se o atendente editou, preserva.
+      const items = await sql`select product_id from melhoraco.quote_items where quote_id = ${lead.quote_id}`;
+      if (!items.some((i: any) => i.product_id !== product.id)) {
+        await sql.begin(async (tx: any) => {
+          await tx`delete from melhoraco.quote_items where quote_id = ${lead.quote_id}`;
+          for (const it of digitItems(next, product.name)) {
+            await tx`
+              insert into melhoraco.quote_items (quote_id, product_id, product_name, quantity, unit_price)
+              values (${lead.quote_id}, ${product.id}, ${it.name}, ${it.quantity}, ${unit})`;
+          }
+          await tx`
+            update melhoraco.quotes set notes = coalesce(notes, '') || ${`\nCasa ${numero} (orçamento automático 15cm)`}, updated_at = now()
+            where id = ${lead.quote_id}`;
+        });
+        if (lead.referral_code) await applyReferralDiscount(lead.quote_id, lead.referral_code);
+        itemsOk = true;
+      }
+    } catch (e) {
+      console.error("auto-price items", e);
+    }
+  }
+  const link = withLink && itemsOk ? await quoteLinkFor(lead.quote_id) : null;
+  if (link) body = withCheckoutLink(body, link);
+  const sent = await sendEvolutionText(sql, phone, body, { automation: "auto_price", numero, houses: next, ...(link ? { link: true } : {}) });
   if (!sent.ok) return console.error("auto-price", sent.error);
   await sql`update melhoraco.whatsapp_leads set houses = ${next} where contact_phone = ${phone}`;
   await sendFachadaPreview(phone, numero, 15, settings);
-  if (!lead.quote_id) return;
-  try {
-    // Só refaz os itens se o orçamento ainda tem apenas itens do robô (15cm); se o atendente editou, preserva.
-    const items = await sql`select product_id from melhoraco.quote_items where quote_id = ${lead.quote_id}`;
-    if (items.some((i: any) => i.product_id !== product.id)) return;
-    await sql.begin(async (tx: any) => {
-      await tx`delete from melhoraco.quote_items where quote_id = ${lead.quote_id}`;
-      for (const it of digitItems(next, product.name)) {
-        await tx`
-          insert into melhoraco.quote_items (quote_id, product_id, product_name, quantity, unit_price)
-          values (${lead.quote_id}, ${product.id}, ${it.name}, ${it.quantity}, ${unit})`;
-      }
-      await tx`
-        update melhoraco.quotes set notes = coalesce(notes, '') || ${`\nCasa ${numero} (orçamento automático 15cm)`}, updated_at = now()
-        where id = ${lead.quote_id}`;
-    });
-    if (lead.referral_code) await applyReferralDiscount(lead.quote_id, lead.referral_code);
-  } catch (e) {
-    console.error("auto-price items", e);
-  }
+}
+
+/** Link da página do orçamento (entrega ou retirada + pagamento). Pedido já pago: sem link. */
+async function quoteLinkFor(quoteId: string | null): Promise<string | null> {
+  if (!quoteId) return null;
+  const [q] = await sql`
+    select client_view_token from melhoraco.quotes
+    where id = ${quoteId} and coalesce(payment_status, '') <> 'paid' and coalesce(status, '') <> 'aprovado'`;
+  return q?.client_view_token ? quotePageUrl(quoteId, String(q.client_view_token)) : null;
 }
 
 /** Prévia da fachada: foto com o número do cliente em inox, logo depois do orçamento do robô. */
@@ -542,7 +563,9 @@ async function upgradeSize(lead: any, phone: string, size: 20 | 30, settings: Au
     return;
   }
   await new Promise((r) => setTimeout(r, 3000));
-  const body = renderSizeQuote(settings.size_quote_text, numero, size, unit);
+  let body = renderSizeQuote(settings.size_quote_text, numero, size, unit);
+  const link = await quoteLinkFor(lead.quote_id);
+  if (link) body = withCheckoutLink(body, link);
   const sent = await sendEvolutionText(sql, phone, body, { automation: "auto_price", numero, size, upgrade: true });
   if (!sent.ok) return console.error("size-upgrade", sent.error);
   await sendFachadaPreview(phone, numero, size, settings);
@@ -567,9 +590,11 @@ async function sendInstallOrTotalQuote(lead: any, phone: string, settings: Autom
   if (!Number(total)) return;
   await new Promise((r) => setTimeout(r, 3000));
   const t = Number(total);
-  const body = Number(inst) > 0
+  let body = Number(inst) > 0
     ? renderInstallQuote(settings.install_quote_text, t)
     : `Seu orçamento Melhoraço ✅\n\nCasa ${(lead.houses ?? []).join(", ")}${size ? ` · ${size} inox` : ""}\n\nTotal: por *${brlShort(t)}*\n💳 ou 3x de ${brlShort(t / 3)} sem juros no cartão\n\nPrefere Pix ou cartão?`;
+  const link = await quoteLinkFor(lead.quote_id);
+  if (link) body = withCheckoutLink(body, link);
   const sent = await sendEvolutionText(sql, phone, body, { automation: "auto_price", installation: Number(inst) > 0, size });
   if (!sent.ok) console.error("install-quote", sent.error);
 }
@@ -684,27 +709,33 @@ async function autoSizePrice(lead: any, phone: string, numero: string, size: num
   await new Promise((r) => setTimeout(r, 4000));
   let body = renderSizeQuote(settings.size_quote_text, numero, size, unit);
   if (lead.referral_code) body += `\n\n${referralLine(lead.referral_code, Math.round(numero.length * unit * 90) / 100)}`;
-  const sent = await sendEvolutionText(sql, phone, body, { automation: "auto_price", numero, size });
+  // Itens primeiro: o link do orçamento tem que abrir com o pedido já certo.
+  let itemsOk = false;
+  if (lead.quote_id) {
+    try {
+      await sql.begin(async (tx: any) => {
+        await tx`delete from melhoraco.quote_items where quote_id = ${lead.quote_id}`;
+        for (const it of digitItems([numero], product.name)) {
+          await tx`
+            insert into melhoraco.quote_items (quote_id, product_id, product_name, quantity, unit_price)
+            values (${lead.quote_id}, ${product.id}, ${it.name}, ${it.quantity}, ${unit})`;
+        }
+        await tx`
+          update melhoraco.quotes set notes = coalesce(notes, '') || ${`\nCasa ${numero} (orçamento automático ${size}cm)`}, updated_at = now()
+          where id = ${lead.quote_id}`;
+      });
+      if (lead.referral_code) await applyReferralDiscount(lead.quote_id, lead.referral_code);
+      itemsOk = true;
+    } catch (e) {
+      console.error("size-price items", e);
+    }
+  }
+  const link = itemsOk ? await quoteLinkFor(lead.quote_id) : null;
+  if (link) body = withCheckoutLink(body, link);
+  const sent = await sendEvolutionText(sql, phone, body, { automation: "auto_price", numero, size, ...(link ? { link: true } : {}) });
   if (!sent.ok) return console.error("size-price", sent.error);
   await sql`update melhoraco.whatsapp_leads set houses = ${[numero]} where contact_phone = ${phone}`;
   await sendFachadaPreview(phone, numero, size, settings);
-  if (!lead.quote_id) return;
-  try {
-    await sql.begin(async (tx: any) => {
-      await tx`delete from melhoraco.quote_items where quote_id = ${lead.quote_id}`;
-      for (const it of digitItems([numero], product.name)) {
-        await tx`
-          insert into melhoraco.quote_items (quote_id, product_id, product_name, quantity, unit_price)
-          values (${lead.quote_id}, ${product.id}, ${it.name}, ${it.quantity}, ${unit})`;
-      }
-      await tx`
-        update melhoraco.quotes set notes = coalesce(notes, '') || ${`\nCasa ${numero} (orçamento automático ${size}cm)`}, updated_at = now()
-        where id = ${lead.quote_id}`;
-    });
-    if (lead.referral_code) await applyReferralDiscount(lead.quote_id, lead.referral_code);
-  } catch (e) {
-    console.error("size-price items", e);
-  }
 }
 
 /**

@@ -12,6 +12,11 @@ import { PublicAccessories } from "@/components/PublicAccessories";
 
 /** Valor fixo da instalação em Fortaleza (o servidor aplica o mesmo valor). */
 export const INSTALLATION_FEE = 100;
+/** Entrega em Fortaleza com pagamento na entrega (o servidor aplica os mesmos valores). */
+export const DELIVERY_FEE_PIX = 30;
+export const DELIVERY_FEE_OTHER = 50;
+
+type Payment = "agora" | "entrega_pix" | "entrega_outro";
 
 type CheckoutQuote = {
   id: string;
@@ -59,6 +64,10 @@ export function PublicCheckoutCard({ quote, total, onUpdated, onPayNow, onPayOnD
   // Valor de instalação personalizado pela equipe: não oferece o liga/desliga.
   const installationEditable = installationFee === 0 || installationFee === INSTALLATION_FEE;
   const only15 = (quote.quote_items ?? []).every(i => sizeLabel(i.product_name) === "15 cm");
+  const [later, setLater] = useState(false);
+  // Pagar na entrega só em Fortaleza (a taxa é da entrega local); retirada pode pagar na hora.
+  const local = /fortaleza/i.test(editing || !hasAddress ? addr.city : quote.delivery_address ?? "");
+  const canPayLater = only15 && (mode === "retirada" || (mode === "entrega" && local));
 
   const call = async (args: Record<string, unknown>) => {
     const { data, error } = await supabase.rpc("update_public_quote_checkout" as never, {
@@ -144,15 +153,40 @@ export function PublicCheckoutCard({ quote, total, onUpdated, onPayNow, onPayOnD
     return editing || !hasAddress ? saveAddress() : true;
   };
 
+  /** Grava quando/como o cliente paga: define a taxa de entrega (grátis pagando agora). */
+  const savePayment = async (payment: Payment) => {
+    await call({ p_payment: payment });
+    await onUpdated();
+  };
+
   const payNow = async () => {
     if (!(await ensureAddress())) return;
     setPaying(true);
-    try { await onPayNow(); } finally { setPaying(false); }
+    try {
+      await savePayment("agora");
+      await onPayNow();
+    } catch (e) {
+      reportError(e, { scope: "public-checkout/pay-now", fallbackMessage: "Não conseguimos abrir o pagamento. Tente de novo." });
+    } finally {
+      setPaying(false);
+    }
   };
 
-  const payOnDelivery = async () => {
+  const payOnDelivery = async (payment: Exclude<Payment, "agora">) => {
     if (!(await ensureAddress())) return;
-    onPayOnDelivery();
+    setSaving(true);
+    try {
+      await savePayment(payment);
+      onPayOnDelivery();
+    } catch (e) {
+      const notLocal = e instanceof Error && e.message === "not_local";
+      reportError(e, {
+        scope: "public-checkout/pay-later",
+        fallbackMessage: notLocal ? "Pagamento na entrega só em Fortaleza. Pague agora pelo link." : "Não conseguimos salvar a escolha. Tente de novo.",
+      });
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -210,10 +244,17 @@ export function PublicCheckoutCard({ quote, total, onUpdated, onPayNow, onPayOnD
             </div>
           ))}
           {mode === "entrega" && (
-            <p className="text-xs font-semibold text-green-700 flex items-center gap-1.5">
-              <Truck className="w-3.5 h-3.5" />
-              Pagando agora: entrega grátis em Fortaleza{only15 ? " · pronto em 24h" : ""}
-            </p>
+            <div className="space-y-1">
+              <p className="text-xs font-semibold text-green-700 flex items-center gap-1.5">
+                <Truck className="w-3.5 h-3.5" />
+                Pagando agora: entrega grátis em Fortaleza{only15 ? " · pronto em 24h" : ""}
+              </p>
+              {only15 && (
+                <p className="text-xs text-slate-500 pl-5">
+                  Pagando na entrega: + {formatCurrency(DELIVERY_FEE_PIX)} no Pix ou + {formatCurrency(DELIVERY_FEE_OTHER)} em dinheiro ou cartão
+                </p>
+              )}
+            </div>
           )}
           {mode === "retirada" && (
             <p className="text-xs font-semibold text-slate-600 flex items-center gap-1.5">
@@ -266,14 +307,39 @@ export function PublicCheckoutCard({ quote, total, onUpdated, onPayNow, onPayOnD
             Pagar agora · Pix ou cartão
           </Button>
           <p className="text-[11px] text-center text-slate-500">Pix ou cartão em até 3x sem juros · pagamento seguro InfinityPay</p>
-          {only15 && <button
+          {canPayLater && !later && <button
             type="button"
-            onClick={payOnDelivery}
+            onClick={() => setLater(true)}
             disabled={saving}
             className="w-full flex items-center justify-center gap-2 pt-1 text-xs font-bold text-slate-500 hover:text-slate-900"
           >
-            <PenTool className="w-3.5 h-3.5" /> {mode === "retirada" ? "Prefiro pagar na retirada" : "Prefiro pagar na entrega (frete calculado pelo endereço)"}
+            <PenTool className="w-3.5 h-3.5" /> {mode === "retirada" ? "Prefiro pagar na retirada" : "Prefiro pagar na entrega"}
           </button>}
+          {canPayLater && later && (
+            <div className="rounded-lg border border-slate-200 p-3 space-y-2">
+              <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">
+                {mode === "retirada" ? "Pagar na retirada" : "Como vai pagar na entrega?"}
+              </p>
+              {mode === "retirada" ? (
+                <Button variant="outline" disabled={saving} onClick={() => payOnDelivery("entrega_outro")} className="w-full h-12 font-bold">
+                  Confirmar pedido e pagar na retirada
+                </Button>
+              ) : (
+                <div className="grid grid-cols-1 gap-2">
+                  {([
+                    { value: "entrega_pix" as const, label: "Pix na entrega", fee: DELIVERY_FEE_PIX },
+                    { value: "entrega_outro" as const, label: "Dinheiro ou cartão na entrega", fee: DELIVERY_FEE_OTHER },
+                  ]).map(({ value, label, fee }) => (
+                    <Button key={value} variant="outline" disabled={saving} onClick={() => payOnDelivery(value)} className="w-full h-12 justify-between font-bold">
+                      <span>{label}</span>
+                      <span className="text-slate-600">+ {formatCurrency(fee)} de entrega</span>
+                    </Button>
+                  ))}
+                </div>
+              )}
+              <button type="button" onClick={() => setLater(false)} className="text-xs font-bold text-slate-500 underline">Voltar e pagar agora com entrega grátis</button>
+            </div>
+          )}
           {!only15 && <p className="text-[11px] text-center text-slate-500">20 e 30 cm são feitos sob encomenda: pagamento no pedido, pronto em 7 dias úteis.</p>}
         </div>
       </div>

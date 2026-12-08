@@ -288,16 +288,31 @@ export function houseNumberInSentence(text: string | null | undefined): { numero
   return { numero, size: sizes[0] ?? 15 };
 }
 
-/** Número da casa com tamanho maior ("7630 20cm", "casa 245 de 30 cm"): orçamento sob medida pelo catálogo. */
-export function parseSizedHouse(text: string | null | undefined): { numero: string; size: 20 | 30 } | null {
+/**
+ * Número da casa com o tamanho dito pelo cliente ("7630 20cm", "casa 245 de 30 cm", "866 15cm"):
+ * orçamento completo já com o link para fechar.
+ */
+export function parseSizedHouse(text: string | null | undefined): { numero: string; size: 15 | 20 | 30 } | null {
   const raw = (text ?? "").trim();
   if (!raw || raw.length > 40) return null;
   const lower = strip(raw);
-  const sizes = [...lower.matchAll(/\b(20|30)\s*(cm|centimetros?)\b/g)].map((m) => Number(m[1]));
+  const sizes = [...lower.matchAll(/\b(15|20|30)\s*(cm|centimetros?)\b/g)].map((m) => Number(m[1]));
   if (sizes.length !== 1) return null;
-  const rest = lower.replace(/\b(20|30)\s*(cm|centimetros?)\b/, " ").replace(/\b(de|no|na|tamanho|com)\b/g, " ");
+  const rest = lower.replace(/\b(15|20|30)\s*(cm|centimetros?)\b/, " ").replace(/\b(de|no|na|tamanho|com)\b/g, " ");
   const house = parseHouseNumber(rest);
-  return house ? { numero: house.numero, size: sizes[0] as 20 | 30 } : null;
+  return house ? { numero: house.numero, size: sizes[0] as 15 | 20 | 30 } : null;
+}
+
+/** Endereço da página do orçamento, onde o cliente escolhe entrega ou retirada e paga (Pix ou cartão). */
+export function quotePageUrl(quoteId: string, token: string): string {
+  return `https://melhoraco.vercel.app/sistema/p/q_${quoteId}_${token}`;
+}
+
+/** Troca o "Prefere Pix ou cartão?" do fim do orçamento pelo link da página do orçamento. */
+export function withCheckoutLink(body: string, link: string): string {
+  const line = `👉 Feche agora pelo link (Pix ou cartão, entrega ou retirada):\n${link}`;
+  const ask = /\n*Prefere Pix ou cart[aã]o\?\s*$/i;
+  return ask.test(body) ? body.replace(ask, `\n\n${line}`) : `${body}\n\n${line}`;
 }
 
 /** Orçamento de 20/30 cm: {numero}, {digitos}, {tamanho}, {total}, {parcela} e {total_instalacao}. */
