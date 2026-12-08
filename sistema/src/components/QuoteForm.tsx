@@ -14,6 +14,7 @@ import { LEAD_ORIGINS } from "@/lib/attribution";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { confirmAction } from "@/lib/confirmAction";
 import { autoDeadline, isAutoDeadline } from "@/lib/catalog";
+import { functionUrl, SUPABASE_PUBLISHABLE_KEY } from "@/integrations/supabase/client";
 
 
 export default function QuoteForm({ 
@@ -402,6 +403,8 @@ export default function QuoteForm({
       toast.success(initialData?.id ? "Orçamento atualizado! 🎉" : "Orçamento gerado com sucesso! 🎉");
       await queryClient.invalidateQueries({ queryKey: ["quotes"] });
       await queryClient.refetchQueries({ queryKey: ["quotes"] });
+      // Orçamento novo: vai direto para o WhatsApp do cliente (resumo + link da página do orçamento).
+      if (!isEditing && clientPhone.trim()) void sendQuoteToClient(id);
       onSaved(id);
 
     } catch (e: any) {
@@ -1347,4 +1350,23 @@ export default function QuoteForm({
       </div>
     </div>
   );
+}
+
+/** Manda o orçamento recém-criado para o WhatsApp do cliente (pelo WhatsApp da loja). */
+async function sendQuoteToClient(quoteId: string) {
+  try {
+    const { data } = await supabase.auth.getSession();
+    const token = data.session?.access_token;
+    if (!token) return;
+    const res = await fetch(functionUrl("whatsapp-send"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json", apikey: SUPABASE_PUBLISHABLE_KEY, Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ quote_id: quoteId }),
+    });
+    const out = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(out?.error || `Erro ${res.status}`);
+    toast.success("Orçamento enviado no WhatsApp do cliente ✅");
+  } catch (e) {
+    toast.error(`Orçamento salvo, mas não foi enviado no WhatsApp: ${e instanceof Error ? e.message : "erro"}`);
+  }
 }
