@@ -190,13 +190,10 @@ export function PublicCheckoutCard({ quote, total, onUpdated, onPayNow, onPayOnD
   };
 
   return (
-    <section aria-label="Finalizar pedido" className="mb-10 rounded-2xl border-2 border-slate-900 bg-white overflow-hidden">
-      <div className="bg-slate-900 text-white px-5 py-4 flex items-baseline justify-between gap-3">
-        <span className="text-xs font-bold uppercase tracking-[0.2em] text-slate-300">Total</span>
-        <span className="text-3xl font-extrabold font-mono tracking-tight">{formatCurrency(total)}</span>
-      </div>
-
-      <div className="p-5 space-y-5">
+    <section aria-label="Finalizar pedido" className="space-y-10">
+      {/* 2 · Entrega e serviços extras */}
+      <div className="space-y-5">
+        <h3 className="border-b border-slate-100 pb-2 text-xs font-bold text-slate-400 uppercase tracking-[0.2em]">2 · Entrega e serviços extras</h3>
         {/* Entrega ou retirada */}
         <div id="entrega-ou-retirada" className="space-y-3">
           <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest flex items-center gap-1.5"><MapPin className="w-3 h-3" /> Como você quer receber?</p>
@@ -296,7 +293,15 @@ export function PublicCheckoutCard({ quote, total, onUpdated, onPayNow, onPayOnD
           <PublicAccessories quoteId={quote.id} token={quote.client_view_token} onChanged={onUpdated} />
         )}
 
-        {/* Pagamento */}
+      </div>
+
+      {/* 3 · Pagamento */}
+      <div className="space-y-3">
+        <h3 className="border-b border-slate-100 pb-2 text-xs font-bold text-slate-400 uppercase tracking-[0.2em]">3 · Pagamento</h3>
+        <div className="rounded-lg bg-slate-900 text-white px-5 py-4 flex items-baseline justify-between gap-3">
+          <span className="text-xs font-bold uppercase tracking-[0.2em] text-slate-300">Total</span>
+          <span className="text-3xl font-extrabold font-mono tracking-tight">{formatCurrency(total)}</span>
+        </div>
         <div className="space-y-2">
           <Button
             onClick={payNow}

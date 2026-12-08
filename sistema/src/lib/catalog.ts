@@ -41,6 +41,23 @@ export function countPieces(value: string): number {
   return (value.match(/[0-9A-Za-z]/g) ?? []).length;
 }
 
+/** Prazos padrão do orçamento (o banco usa os mesmos textos). */
+export const DEADLINE_15 = "24hrs";
+export const DEADLINE_SOB_MEDIDA = "7 dias úteis";
+
+/** Prazo padrão pelos itens: algum 20/30 cm → 7 dias úteis; só 15 cm → 24hrs; sem tamanho → null. */
+export function autoDeadline(names: Array<string | null | undefined>): string | null {
+  const sizes = names.map((n) => n?.match(/\b(15|20|30)\s*cm\b/i)?.[1]).filter(Boolean);
+  if (!sizes.length) return null;
+  return sizes.some((s) => s !== "15") ? DEADLINE_SOB_MEDIDA : DEADLINE_15;
+}
+
+/** Prazo vazio ou um dos padrões: pode ser trocado automaticamente; texto escrito à mão fica. */
+export function isAutoDeadline(value: string | null | undefined): boolean {
+  const v = (value ?? "").trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  return v === "" || v === "24hrs" || v === "24h" || v === "24 horas" || v === "7 dias uteis";
+}
+
 /** Prazo mostrado na LP: 15 cm sai em 24h; os demais tamanhos são feitos sob encomenda. */
 export function sizeLeadTime(name?: string | null): string {
   return sizeLabel(name) === "15 cm" ? "Pronto em 24h" : "7 dias úteis · pagamento no pedido";

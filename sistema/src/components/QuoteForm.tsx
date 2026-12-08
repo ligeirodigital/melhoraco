@@ -13,6 +13,7 @@ import { HouseNumberEntry } from "@/components/quote/HouseNumberEntry";
 import { LEAD_ORIGINS } from "@/lib/attribution";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { confirmAction } from "@/lib/confirmAction";
+import { autoDeadline, isAutoDeadline } from "@/lib/catalog";
 
 
 export default function QuoteForm({ 
@@ -188,6 +189,12 @@ export default function QuoteForm({
     return () => clearTimeout(timeout);
   }, [clientName, clientPhone, clientCnpjCpf, cep, deliveryAddress, addressNumber, addressComplement, deadline, deliveryType, deliveryFee, needsInstallation, installationFee, items]);
 
+  // Prazo pelo tamanho: 15 cm → 24hrs; 20/30 cm → 7 dias úteis. Prazo escrito à mão não é trocado.
+  useEffect(() => {
+    const auto = autoDeadline(items.map((i) => i.name));
+    if (auto && isAutoDeadline(deadline) && deadline !== auto) setDeadline(auto);
+  }, [items, deadline]);
+
   useEffect(() => {
     if (user) {
       fetchProducts(user.id).then(setProducts);
@@ -284,10 +291,6 @@ export default function QuoteForm({
     
     if (items.length === 0) {
       return toast.error("Adicione pelo menos um item ao orçamento");
-    }
-
-    if (deliveryType !== "retirada" && !deliveryAddress.trim() && !cep.trim()) {
-      return toast.error("Informe o endereço ou CEP para entrega");
     }
 
     if (!deadline.trim()) {
