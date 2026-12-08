@@ -6,6 +6,8 @@ describe("data da venda", () => {
     const base = { created_at: "2026-09-01T12:00:00Z" };
     expect(saleDateOf({ ...base, signed_at: "2026-10-05T12:00:00Z" }).toISOString()).toBe("2026-10-05T12:00:00.000Z");
     expect(saleDateOf({ ...base, payment_date: "2026-10-07T12:00:00Z" }).toISOString()).toBe("2026-10-07T12:00:00.000Z");
+    // Aprovado só com sinal (sem assinatura nem pagamento total): conta no dia da aprovação.
+    expect(saleDateOf({ ...base, approved_at: "2026-12-02T19:05:00Z" }).toISOString()).toBe("2026-12-02T19:05:00.000Z");
     expect(saleDateOf(base).toISOString()).toBe("2026-09-01T12:00:00.000Z");
   });
 });

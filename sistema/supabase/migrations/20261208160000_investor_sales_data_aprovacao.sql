@@ -1,0 +1,4 @@
+-- Data da venda: assinatura, APROVAÇÃO, pagamento, criação. Pedido aprovado só com sinal (sem assinatura nem
+-- pagamento total) passa a contar no mês da aprovação, não no mês em que o orçamento foi criado.
+-- (Função completa aplicada no banco: melhoraco.get_investor_sales, com q.approved_at depois de q.signed_at
+--  em 'sale_date' e na ordenação.)

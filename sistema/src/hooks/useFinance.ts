@@ -236,7 +236,7 @@ export function useFinance(startDate?: Date, endDate?: Date, options: UseFinance
         const isApproved = q.status === 'aprovado' || q.payment_status === 'paid';
         if (!isApproved) return acc;
         const refDate = new Date(
-          q.signed_at || q.payment_date || q.down_payment_paid_at || q.final_payment_paid_at || q.created_at
+          q.signed_at || (q as { approved_at?: string | null }).approved_at || q.payment_date || q.down_payment_paid_at || q.final_payment_paid_at || q.created_at
         );
         if (start && end && (refDate < start || refDate > end)) return acc;
         return acc + quoteCogsTotal;
