@@ -26,6 +26,7 @@ import { QuizLandingPage } from "@/components/QuizLandingPage";
 import { getQuoteTotal } from "@/lib/formatQuote";
 import { QuoteChatDrawer } from "@/components/QuoteChatDrawer";
 import { UpsellSection } from "@/components/UpsellSection";
+import { QuoteSizePicker } from "@/components/QuoteSizePicker";
 
 
 
@@ -135,7 +136,7 @@ export default function PublicPage() {
 
 const QuotePortal = ({ quote: initialQuote }: { quote: PublicQuote }) => {
   const [quote, setQuote] = useState<PublicQuote>(initialQuote);
-  const subtotal = initialQuote.quote_items?.reduce((acc: number, i: QuoteItem) => acc + (Number(i.unit_price) * Number(i.quantity)), 0) || 0;
+  const subtotal = quote.quote_items?.reduce((acc: number, i: QuoteItem) => acc + (Number(i.unit_price) * Number(i.quantity)), 0) || 0;
   const total = getQuoteTotal({
     ...quote,
     items: (quote.quote_items || []).map((i: QuoteItem) => ({
@@ -392,7 +393,7 @@ const QuotePortal = ({ quote: initialQuote }: { quote: PublicQuote }) => {
                   <Truck className="w-3 h-3" /> Prazo Estimado
                 </p>
                 <p className="font-semibold text-slate-800 text-sm">
-                  {quote.deadline ? new Date(`${quote.deadline}T12:00:00`).toLocaleDateString("pt-BR") : "A combinar"}
+                  {quote.deadline ? deadlineText(quote.deadline) : "A combinar"}
                 </p>
               </div>
             </div>}
@@ -456,6 +457,13 @@ const QuotePortal = ({ quote: initialQuote }: { quote: PublicQuote }) => {
                   </div>
                 ))}
               </div>
+
+              {canCheckout && <QuoteSizePicker quote={quote} onUpdated={reloadQuote} />}
+              {canCheckout && quote.deadline && (
+                <p className="text-sm font-semibold text-slate-700 flex items-center gap-1.5">
+                  <Clock className="w-4 h-4 text-slate-500" /> Prazo: {deadlineText(quote.deadline)}
+                </p>
+              )}
 
               <UpsellSection quoteId={quote.id} token={(quote as any).client_view_token} />
             </div>
@@ -769,3 +777,10 @@ const QuotePortal = ({ quote: initialQuote }: { quote: PublicQuote }) => {
     </div>
   );
 };
+
+/** Prazo salvo como texto ("24hrs", "7 dias úteis") ou como data (AAAA-MM-DD). */
+function deadlineText(deadline: string): string {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(deadline)) return new Date(`${deadline}T12:00:00`).toLocaleDateString("pt-BR");
+  if (/^24\s*h/i.test(deadline.trim())) return "pronto em 24 horas";
+  return deadline;
+}

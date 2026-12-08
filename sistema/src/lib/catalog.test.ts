@@ -36,3 +36,17 @@ describe("countPieces", () => {
     expect(countPieces("  ")).toBe(0);
   });
 });
+
+import { autoDeadline as _autoDeadline, isAutoDeadline as _isAutoDeadline } from "./catalog";
+describe("prazo pelo tamanho", () => {
+  it("15 cm → 24hrs; 20/30 cm → 7 dias úteis", () => {
+    expect(_autoDeadline(["Números de inox 15 cm (866)"])).toBe("24hrs");
+    expect(_autoDeadline(["Números de inox 15 cm (8)", "Números de inox 30 cm (6)"])).toBe("7 dias úteis");
+    expect(_autoDeadline(["Parafuso"])).toBeNull();
+  });
+  it("só troca prazo vazio ou padrão", () => {
+    expect(_isAutoDeadline("")).toBe(true);
+    expect(_isAutoDeadline("7 dias uteis")).toBe(true);
+    expect(_isAutoDeadline("Sabado 14/11")).toBe(false);
+  });
+});
