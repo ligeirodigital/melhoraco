@@ -39,8 +39,11 @@ Deno.serve(async (req) => {
   ]);
   if (!admin && !editor) return json({ error: "Sem permissão para responder no WhatsApp" }, 403);
 
-  let body: { to?: string; text?: string };
+  let body: { to?: string; text?: string; quote_id?: string };
   try { body = await req.json(); } catch { return json({ error: "Pedido inválido" }, 400); }
+
+  // Orçamento feito à mão: manda o resumo + link da página do orçamento para o telefone do cliente.
+  if (body.quote_id) return await sendQuote(String(body.quote_id), userData.user.id);
   const to = String(body.to ?? "").replace(/\D/g, "");
   const text = String(body.text ?? "").trim();
   if (!to || !text) return json({ error: "Informe o número e a mensagem" }, 400);
@@ -110,3 +113,79 @@ Deno.serve(async (req) => {
 
   return json({ ok: true, id: row?.id ?? null, wa_message_id: waId });
 });
+
+const brl = (v: number) => {
+  const cents = Math.round(v * 100);
+  const whole = cents % 100 === 0;
+  return `R$${(cents / 100).toLocaleString("pt-BR", { minimumFractionDigits: whole ? 0 : 2, maximumFractionDigits: whole ? 0 : 2 })}`;
+};
+
+/** Telefone do cadastro → número do WhatsApp (55 + DDD + número). */
+function waNumber(raw: string | null): string | null {
+  let d = String(raw ?? "").replace(/\D/g, "");
+  if (d.startsWith("0")) d = d.replace(/^0+/, "");
+  if (d.length === 10 || d.length === 11) d = `55${d}`;
+  return d.length >= 12 && d.length <= 13 ? d : null;
+}
+
+/** Texto do orçamento: itens agrupados, total, prazo e o link da página (onde escolhe entrega e paga). */
+export function quoteMessage(q: { name: string | null; total: number; deadline: string | null; link: string },
+  items: Array<{ product_name: string | null; quantity: number | null }>): string {
+  const groups = new Map<string, { pieces: number; numbers: string[] }>();
+  for (const it of items) {
+    const name = String(it.product_name ?? "Item");
+    const base = name.replace(/\s*\([^)]*\)\s*$/, "").trim();
+    const num = name.match(/\(([^)]*)\)\s*$/)?.[1];
+    const g = groups.get(base) ?? { pieces: 0, numbers: [] };
+    g.pieces += Number(it.quantity || 1);
+    if (num) g.numbers.push(num);
+    groups.set(base, g);
+  }
+  const lines = [...groups].map(([base, g]) => {
+    const nums = g.numbers.length ? (g.numbers.every((n) => n.length === 1) ? g.numbers.join("") : g.numbers.join(", ")) : "";
+    return `▫️ ${base}${nums ? ` · nº ${nums}` : ""} (${g.pieces} ${g.pieces === 1 ? "peça" : "peças"})`;
+  });
+  const first = (q.name ?? "").trim().split(/\s+/)[0];
+  const prazo = q.deadline?.trim()
+    ? `\n⏱️ Prazo: ${/^24\s*h/i.test(q.deadline.trim()) ? "pronto em 24 horas" : q.deadline.trim()}` : "";
+  return `Olá${first ? `, ${first}` : ""}! Aqui é a Melhoraço 👋\n\nSeu orçamento Melhoraço ✅\n${lines.join("\n")}\n\nTotal: por *${brl(q.total)}*\n💳 ou 3x de ${brl(q.total / 3)} sem juros no cartão${prazo}\n\n👉 Veja os detalhes e feche pelo link (Pix ou cartão, entrega ou retirada):\n${q.link}`;
+}
+
+async function sendQuote(quoteId: string, userId: string) {
+  const [q] = await sql`
+    select q.id, q.client_view_token, q.deadline, q.status, q.payment_status, c.name, c.phone,
+           melhoraco.quote_total(q.id)::float as total
+    from melhoraco.quotes q left join melhoraco.clients c on c.id = q.client_id
+    where q.id = ${quoteId}`;
+  if (!q) return json({ error: "Orçamento não encontrado" }, 404);
+  const to = waNumber(q.phone as string | null);
+  if (!to) return json({ error: "Cliente sem WhatsApp válido no cadastro", code: "no_phone" }, 422);
+  if (!(Number(q.total) > 0) || !q.client_view_token) return json({ error: "Orçamento sem valor", code: "no_total" }, 422);
+  const provider = (await secret("whatsapp_provider")) ?? "cloud";
+  if (provider !== "evolution") return json({ error: "Envio automático só pelo WhatsApp do celular (Evolution)", code: "not_supported" }, 412);
+  const [base, apiKey, instance] = await Promise.all([secret("evolution_url"), secret("evolution_api_key"), secret("evolution_instance")]);
+  if (!base || !apiKey || !instance) return json({ error: "Evolution API ainda não configurada.", code: "not_configured" }, 412);
+
+  const items = await sql`select product_name, quantity from melhoraco.quote_items where quote_id = ${quoteId} order by created_at`;
+  const link = `https://melhoraco.vercel.app/sistema/p/q_${quoteId}_${q.client_view_token}`;
+  const text = quoteMessage({ name: q.name as string | null, total: Number(q.total), deadline: q.deadline as string | null, link }, items as never);
+
+  const res = await fetch(`${base.replace(/\/+$/, "")}/message/sendText/${encodeURIComponent(instance)}`, {
+    method: "POST",
+    headers: { apikey: apiKey, "Content-Type": "application/json" },
+    body: JSON.stringify({ number: to, text, delay: 1500 }),
+  });
+  const out = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const msg = out?.response?.message?.[0] ?? out?.message ?? `Erro ${res.status} da Evolution API`;
+    return json({ error: typeof msg === "string" ? msg : JSON.stringify(msg), code: "evolution_error" }, 502);
+  }
+  const waId = out?.key?.id ?? null;
+  await sql`
+    insert into melhoraco.whatsapp_messages
+      (wa_message_id, direction, contact_phone, message_type, body, status, status_updated_at, sent_at, raw)
+    values (${waId}, 'out', ${to}, 'text', ${text}, 'sent', now(), now(),
+            ${sql.json({ response: out, sent_by: userId, provider, automation: "manual_quote", quote_id: quoteId })})
+    on conflict (wa_message_id) do update set body = excluded.body`;
+  return json({ ok: true, wa_message_id: waId, to });
+}
