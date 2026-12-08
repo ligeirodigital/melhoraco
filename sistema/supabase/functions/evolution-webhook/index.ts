@@ -353,11 +353,12 @@ async function handleLeadMessage(lead: any, phone: string, type: string, text: s
     }
   }
 
-  // Número + tamanho certinhos: orçamento completo já com o link da página para fechar (Pix ou cartão).
+  // Número com tamanho: orçamento completo nesse tamanho, já com o link da página para fechar.
+  // Só o número: orçamento de 15cm (promoção), também com o link; 20/30cm depois refaz o orçamento.
   const sized = parseSizedHouse(text);
   if (sized) {
     if (settings.auto_price_enabled) {
-      if (sized.size === 15) await autoPrice(lead, phone, sized.numero, quoteMsg, settings, true);
+      if (sized.size === 15) await autoPrice(lead, phone, sized.numero, quoteMsg, settings);
       else await autoSizePrice(lead, phone, sized.numero, sized.size, quoteMsg, settings);
     }
     return;
@@ -441,7 +442,7 @@ async function handleLeadMessage(lead: any, phone: string, type: string, text: s
  * (somando as casas) e refaz os itens do orçamento, um por algarismo. Mesmo número de novo → nada.
  * Se o atendente já mandou um orçamento feito à mão, não mexe.
  */
-async function autoPrice(lead: any, phone: string, numero: string, quoteMsg: { automation: string | null } | null, settings: AutomationSettings, withLink = false) {
+async function autoPrice(lead: any, phone: string, numero: string, quoteMsg: { automation: string | null } | null, settings: AutomationSettings, withLink = true) {
   const houses: string[] = lead.houses ?? [];
   if (houses.includes(numero)) return; // mesmo número: não faz nada
   if (quoteMsg && quoteMsg.automation !== "auto_price") return; // orçamento do atendente: é com ele
