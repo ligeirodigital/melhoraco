@@ -25,7 +25,6 @@ import { ProductLandingPage } from "@/components/ProductLandingPage";
 import { QuizLandingPage } from "@/components/QuizLandingPage";
 import { getQuoteTotal } from "@/lib/formatQuote";
 import { QuoteChatDrawer } from "@/components/QuoteChatDrawer";
-import { UpsellSection } from "@/components/UpsellSection";
 import { QuoteSizePicker } from "@/components/QuoteSizePicker";
 
 
@@ -350,7 +349,7 @@ const QuotePortal = ({ quote: initialQuote }: { quote: PublicQuote }) => {
         </div>
       </div>
 
-      <main className="flex-1 max-w-6xl mx-auto w-full p-4 md:p-10">
+      <main className="flex-1 max-w-3xl mx-auto w-full p-4 md:p-10">
         <div className="w-full bg-white shadow-[0_20px_50px_rgba(0,0,0,0.08)] rounded-2xl overflow-hidden flex flex-col md:flex-row border border-slate-200">
 
           {/* Main content area */}
@@ -465,8 +464,14 @@ const QuotePortal = ({ quote: initialQuote }: { quote: PublicQuote }) => {
                 </p>
               )}
 
-              <UpsellSection quoteId={quote.id} token={(quote as any).client_view_token} />
             </div>
+
+            {!canCheckout && (
+              <div className="mt-8 rounded-lg bg-slate-900 text-white px-5 py-4 flex items-baseline justify-between gap-3">
+                <span className="text-xs font-bold uppercase tracking-[0.2em] text-slate-300">Total</span>
+                <span className="text-3xl font-extrabold font-mono tracking-tight">{formatCurrency(total)}</span>
+              </div>
+            )}
 
             {/* Depois do orçamento: entrega e serviços extras, e por último o pagamento */}
             {canCheckout && (
@@ -485,105 +490,6 @@ const QuotePortal = ({ quote: initialQuote }: { quote: PublicQuote }) => {
             )}
           </div>
 
-          {/* Dark Sidebar Summary */}
-          <div className="w-full md:w-96 bg-slate-900 p-8 md:p-10 text-white flex flex-col justify-between">
-            <div>
-              <h3 className="text-[10px] font-bold text-slate-500 uppercase tracking-[0.25em] mb-6">Resumo Financeiro</h3>
-
-              <div className="space-y-3 mb-6">
-                <div className="flex justify-between text-sm">
-                  <span className="text-slate-400">Subtotal</span>
-                  <span className="font-mono font-medium">{formatCurrency(subtotal)}</span>
-                </div>
-                {deliveryFee > 0 && (
-                  <div className="flex justify-between text-sm">
-                    <span className="text-slate-400 flex items-center gap-1.5"><Truck className="w-3 h-3" /> Frete</span>
-                    <span className="font-mono font-medium">{formatCurrency(deliveryFee)}</span>
-                  </div>
-                )}
-                {installationFee > 0 && (
-                  <div className="flex justify-between text-sm">
-                    <span className="text-slate-400 flex items-center gap-1.5"><CheckCircle2 className="w-3 h-3" /> Instalação</span>
-                    <span className="font-mono font-medium">{formatCurrency(installationFee)}</span>
-                  </div>
-                )}
-                {discountValue > 0 && (
-                  <div className="flex justify-between text-sm">
-                    <span className="text-slate-400">Desconto{quote.discount_type === 'percent' ? ` (${quote.discount_amount}%)` : ''}</span>
-                    <span className="font-mono font-medium text-[hsl(var(--primary))]">− {formatCurrency(discountValue)}</span>
-                  </div>
-                )}
-              </div>
-
-              <div className="pt-6 border-t border-slate-800 mb-8">
-                <span className="text-[10px] font-bold text-slate-500 uppercase tracking-[0.2em] block mb-2">Total do Investimento</span>
-                <div className="text-4xl font-extrabold text-white tracking-tight font-mono">
-                  {formatCurrency(total)}
-                </div>
-              </div>
-
-              <div className="flex items-center gap-2 p-3 bg-slate-800/60 border border-slate-700/60 rounded-lg">
-                <ShieldCheck className="w-4 h-4 text-[hsl(var(--primary))] shrink-0" />
-                <span className="text-[10px] font-bold uppercase tracking-widest text-slate-300">Aço Inox 304 • Garantia Melhoraço</span>
-              </div>
-            </div>
-
-            {quote.status !== "aprovado" && (
-              <div className="mt-8 space-y-3">
-                <div className="p-3 bg-slate-800/40 border border-slate-700/60 rounded-lg">
-                  {referralApplied ? (
-                    <div className="flex items-center justify-between gap-2">
-                      <div>
-                        <p className="text-[10px] font-bold uppercase tracking-widest text-green-400">Código aplicado</p>
-                        <p className="text-sm font-black text-white">{referralApplied.code} · {referralApplied.discount_pct}% off</p>
-                      </div>
-                      <button
-                        onClick={() => { setReferralApplied(null); setReferralInput(""); }}
-                        className="text-[10px] uppercase text-slate-400 hover:text-white tracking-widest font-bold"
-                      >
-                        Remover
-                      </button>
-                    </div>
-                  ) : (
-                    <>
-                      <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-2">Código de indicação (opcional)</p>
-                      <div className="flex gap-2">
-                        <input
-                          type="text"
-                          value={referralInput}
-                          onChange={(e) => setReferralInput(e.target.value.toUpperCase())}
-                          placeholder="Ex: JOAO1234"
-                          className="flex-1 bg-slate-900 border border-slate-700 rounded-md px-3 py-2 text-sm text-white uppercase tracking-widest focus:outline-none focus:border-[hsl(var(--primary))]"
-                        />
-                        <button
-                          onClick={applyReferral}
-                          disabled={referralChecking || !referralInput.trim()}
-                          className="px-4 py-2 bg-slate-700 hover:bg-slate-600 text-white text-xs font-bold uppercase tracking-widest rounded-md disabled:opacity-40"
-                        >
-                          {referralChecking ? "..." : "Aplicar"}
-                        </button>
-                      </div>
-                    </>
-                  )}
-                </div>
-                <button
-                  onClick={() => document.getElementById(quote.payment_status === 'paid' ? 'acoes' : 'fechar-pedido')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
-                  className="block w-full bg-[hsl(var(--primary))] hover:bg-[hsl(var(--primary))]/90 text-white text-center font-bold py-4 rounded-lg transition-all shadow-lg uppercase tracking-wide text-sm"
-                >
-                  Finalizar pedido
-                </button>
-                <p className="text-[10px] text-slate-500 text-center uppercase font-medium tracking-widest">
-                  Pix • Cartão em até 3x
-                </p>
-              </div>
-            )}
-            {quote.status === "aprovado" && (
-              <div className="mt-8 p-4 bg-green-500/10 border border-green-500/30 rounded-lg text-center">
-                <CheckCircle2 className="w-6 h-6 text-green-400 mx-auto mb-1" />
-                <p className="text-xs font-bold uppercase tracking-widest text-green-400">Pedido Aprovado</p>
-              </div>
-            )}
-          </div>
         </div>
 
         <div id="acoes" className="space-y-4 mt-8">
