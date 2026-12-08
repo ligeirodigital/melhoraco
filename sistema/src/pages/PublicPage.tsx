@@ -25,7 +25,6 @@ import { ProductLandingPage } from "@/components/ProductLandingPage";
 import { QuizLandingPage } from "@/components/QuizLandingPage";
 import { getQuoteTotal } from "@/lib/formatQuote";
 import { QuoteChatDrawer } from "@/components/QuoteChatDrawer";
-import { UpsellSection } from "@/components/UpsellSection";
 import { QuoteSizePicker } from "@/components/QuoteSizePicker";
 
 
@@ -465,7 +464,6 @@ const QuotePortal = ({ quote: initialQuote }: { quote: PublicQuote }) => {
                 </p>
               )}
 
-              <UpsellSection quoteId={quote.id} token={(quote as any).client_view_token} />
             </div>
 
             {/* Depois do orçamento: entrega e serviços extras, e por último o pagamento */}
