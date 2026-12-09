@@ -135,6 +135,20 @@ export default function PublicPage() {
 
 const QuotePortal = ({ quote: initialQuote }: { quote: PublicQuote }) => {
   const [quote, setQuote] = useState<PublicQuote>(initialQuote);
+
+  // Medição: o cliente abriu a página do orçamento (uma vez por aba; quem está logado no sistema não conta).
+  useEffect(() => {
+    const token = (initialQuote as { client_view_token?: string }).client_view_token;
+    const key = `quote-opened-${initialQuote.id}`;
+    if (!token || sessionStorage.getItem(key)) return;
+    sessionStorage.setItem(key, "1");
+    supabase.auth.getSession().then(({ data }) => {
+      if (data.session) return;
+      supabase.rpc("public_quote_opened" as never, { p_quote_id: initialQuote.id, p_token: token } as never).then(({ error }) => {
+        if (error) console.warn("public_quote_opened", error.message);
+      });
+    });
+  }, [initialQuote]);
   const subtotal = quote.quote_items?.reduce((acc: number, i: QuoteItem) => acc + (Number(i.unit_price) * Number(i.quantity)), 0) || 0;
   const total = getQuoteTotal({
     ...quote,
