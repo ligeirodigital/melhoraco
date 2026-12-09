@@ -5,7 +5,7 @@ import postgres from "npm:postgres@3.4.4";
 import {
   adInfo, brlShort, brlToNumber, cardClosingMessage, detectInstallChoice, detectPayChoice, detectSizeUpgrade, digitItems, INSTALL_FEE, fillFaqAnswer, fillTemplate, firstName,
   isStopRequest, matchesKeywords, matchFaq, parseHouseNumber, pixLinkClosingMessage, QUOTE_MARKER, quoteValues,
-  houseNumberInSentence, parseAiAnswer, parseSizedHouse, quotePageUrl, withCheckoutLink, referralCandidates, referralLine, renderDeposit, renderHousesQuote, renderInstallQuote, renderSizeQuote, withUpsell,
+  houseNumberInSentence, parseAiAnswer, parseSizedHouse, withCheckoutLink, detectWantsToClose, referralCandidates, referralLine, renderDeposit, renderHousesQuote, renderInstallQuote, renderSizeQuote, withUpsell,
   type AutomationSettings,
 } from "../_shared/whatsappAutomation.ts";
 import { appSecret, sendEvolutionMedia, sendEvolutionText } from "../_shared/evolutionSend.ts";
@@ -389,6 +389,12 @@ async function handleLeadMessage(lead: any, phone: string, type: string, text: s
     }
   }
 
+  // "QUERO" depois do orçamento (o último lembrete pede isso): manda o link da página para fechar.
+  if (quoteMsg && quoteMsg.automation === "auto_price" && !lead.closing_sent_at && lead.quote_id && detectWantsToClose(text)) {
+    await sendCloseLink(lead, phone);
+    return;
+  }
+
   const pay = detectPayChoice(text);
   if (pay) {
     if (settings.closing_enabled && quoteMsg && !lead.closing_sent_at) await autoClosing(lead, phone, pay, quoteMsg.body, settings);
@@ -509,9 +515,26 @@ async function autoPrice(lead: any, phone: string, numero: string, quoteMsg: { a
 async function quoteLinkFor(quoteId: string | null): Promise<string | null> {
   if (!quoteId) return null;
   const [q] = await sql`
-    select client_view_token from melhoraco.quotes
+    select melhoraco.quote_page_url(id) as url from melhoraco.quotes
     where id = ${quoteId} and coalesce(payment_status, '') <> 'paid' and coalesce(status, '') <> 'aprovado'`;
-  return q?.client_view_token ? quotePageUrl(quoteId, String(q.client_view_token)) : null;
+  return q?.url ? String(q.url) : null;
+}
+
+/** Cliente disse que quer: manda o link da página do orçamento (uma vez a cada 30 min, no máximo). */
+async function sendCloseLink(lead: any, phone: string) {
+  const [recent] = await sql`
+    select 1 from melhoraco.whatsapp_messages
+    where contact_phone = ${phone} and direction = 'out' and raw->>'automation' = 'close_link'
+      and sent_at > now() - interval '30 minutes' limit 1`;
+  if (recent) return;
+  const link = await quoteLinkFor(lead.quote_id);
+  if (!link) return;
+  const [{ total }] = await sql`select melhoraco.quote_total(${lead.quote_id})::float as total`;
+  await new Promise((r) => setTimeout(r, 2500));
+  const body = `Perfeito! 🙌${Number(total) > 0 ? ` Total: *${brlShort(Number(total))}*.` : ""}\n` +
+    `É só abrir o link, escolher entrega ou retirada e pagar no Pix ou no cartão (até 3x sem juros):\n${link}`;
+  const sent = await sendEvolutionText(sql, phone, body, { automation: "close_link", link: true });
+  if (!sent.ok) console.error("close-link", sent.error);
 }
 
 /** Prévia da fachada: foto com o número do cliente em inox, logo depois do orçamento do robô. */

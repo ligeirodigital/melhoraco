@@ -7,7 +7,8 @@
 // daily_summary (fim do dia, pelo pg_cron: meta do mês e números de hoje -> administradores),
 // waiting_customers (cliente esperando resposta no WhatsApp há N min -> administradores e equipe),
 // whatsapp_status (vigia: WhatsApp do sistema parou de receber ou voltou -> administradores),
-// pix_receipt (cliente mandou comprovante de Pix: conferir e confirmar -> administradores e equipe).
+// pix_receipt (cliente mandou comprovante de Pix: conferir e confirmar -> administradores e equipe),
+// pay_on_delivery (cliente escolheu pagar na entrega/retirada pela página do orçamento -> administradores e equipe).
 import webpush from "npm:web-push@3.6.7";
 import { createClient } from "npm:@supabase/supabase-js@2.57.4";
 
@@ -151,6 +152,16 @@ Deno.serve(async (req) => {
       body: `${amount ? brl(amount) : "Valor não lido"}${body.total ? ` · pedido ${brl(Number(body.total))}` : ""}. ${body.matches ? "Confere com o pedido." : "Confira antes de confirmar."} Toque para ver.`,
       url: "/sistema/?comprovantes=1",
       tag: `pix-receipt-${String(body.quote_id)}`,
+    };
+  } else if (kind === "pay_on_delivery" && body.quote_id) {
+    const { data: team } = await db.from("user_roles").select("user_id").in("role", ["admin", "staff"]);
+    userIds = [...new Set((team ?? []).map((a: { user_id: string }) => a.user_id))];
+    const total = Number(body.total) || 0;
+    message = {
+      title: `🚚 ${body.name ? String(body.name).trim() : "Cliente"} vai pagar ${String(body.how ?? "na entrega")}`,
+      body: `${total ? `Cobrar ${brl(total)}. ` : ""}Pedido escolhido pela página do orçamento: já pode separar. Toque para ver.`,
+      url: `/sistema/quotes/${String(body.quote_id)}`,
+      tag: `pay-on-delivery-${String(body.quote_id)}`,
     };
   } else {
     return json({ ok: false, reason: "invalid_kind" }, 400);

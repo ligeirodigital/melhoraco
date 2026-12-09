@@ -167,7 +167,7 @@ async function sendQuote(quoteId: string, userId: string) {
   if (!base || !apiKey || !instance) return json({ error: "Evolution API ainda não configurada.", code: "not_configured" }, 412);
 
   const items = await sql`select product_name, quantity from melhoraco.quote_items where quote_id = ${quoteId} order by created_at`;
-  const link = `https://melhoraco.vercel.app/sistema/p/q_${quoteId}_${q.client_view_token}`;
+  const [{ url: link }] = await sql`select melhoraco.quote_page_url(${quoteId}) as url`;
   const text = quoteMessage({ name: q.name as string | null, total: Number(q.total), deadline: q.deadline as string | null, link }, items as never);
 
   const res = await fetch(`${base.replace(/\/+$/, "")}/message/sendText/${encodeURIComponent(instance)}`, {

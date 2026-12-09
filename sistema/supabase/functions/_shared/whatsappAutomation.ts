@@ -238,6 +238,19 @@ export function fillVars(template: string, vars: Record<string, string>): string
   return missing ? null : out;
 }
 
+/** Cliente quer fechar ("quero", "quero sim", "pode fechar", "vou querer", "fechado"), sem dizer Pix ou cartão. */
+export function detectWantsToClose(text: string | null | undefined): boolean {
+  const t = strip(text ?? "").trim().replace(/[!.\s]+$/g, "");
+  if (!t || t.length > 30) return false;
+  return /^(sim,? )?(eu )?(quero|vou querer|pode fechar|fechado|fechar|bora fechar|quero fechar|quero sim|sim quero|quero comprar|vou levar)( sim| esse| esses| sim obrigad[oa])?$/.test(t);
+}
+
+/** Troca {link} pelo link; sem link, tira a(s) linha(s) que o usam. */
+export function withLink(text: string, link: string | null): string {
+  if (link) return text.replace(/\{link\}/g, () => link);
+  return text.split("\n").filter((l) => !l.includes("{link}")).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
 /** Sem foto configurada, tira a linha que aponta para ela ("👆"). */
 export function withoutPhotoLine(text: string): string {
   return text.split("\n").filter((l) => !l.includes("👆")).join("\n").replace(/^\s+/, "");

@@ -191,20 +191,11 @@ serve(async (req) => {
     const effectiveHandle = (handle && String(handle).trim()) || (bs?.infinitypay_handle || null);
     const effectiveSandbox = sandbox ?? Boolean(bs?.infinitypay_sandbox);
 
-    // 2) Calcular total
-    const itemsTotal = (quote.quote_items || []).reduce(
-      (sum: number, it: any) => sum + Number(it.unit_price || 0) * Number(it.quantity || 0),
-      0,
-    );
-    const extras =
-      Number(quote.delivery_fee || quote.delivery_value || 0) +
-      Number(quote.installation_fee || quote.installation_value || 0);
-    // Desconto em % incide sobre itens + entrega + instalação (mesma regra dos PDFs).
-    const rawDiscount = Number(quote.discount_amount || 0);
-    const discount = (quote as any).discount_type === "percent"
-      ? ((itemsTotal + extras) * Math.min(100, Math.max(0, rawDiscount))) / 100
-      : rawDiscount;
-    const fullAmount = Math.round(Math.max(0, itemsTotal + extras - discount) * 100) / 100;
+    // 2) Total: o mesmo do banco (melhoraco.quote_total), com a regra da página: itens + entrega
+    //    (R$0 com frete grátis) + instalação, menos o desconto (% sobre tudo isso ou valor fixo).
+    const { data: dbTotal, error: totalErr } = await supabase.rpc("quote_total", { p_quote: quoteId });
+    if (totalErr) return jsonResponse({ error: "Não foi possível calcular o total", details: totalErr.message }, 500);
+    const fullAmount = Math.round(Math.max(0, Number(dbTotal) || 0) * 100) / 100;
     const amount = isDeposit ? Math.round(fullAmount * 50) / 100 : fullAmount;
 
     if (amount <= 0) return jsonResponse({ error: "Valor total inválido" }, 400);

@@ -331,3 +331,15 @@ describe("link do orçamento no WhatsApp", () => {
     expect(withCheckoutLink("Total: *R$ 340*", "L")).toBe("Total: *R$ 340*\n\n👉 Feche agora pelo link (Pix ou cartão, entrega ou retirada):\nL");
   });
 });
+
+import { detectWantsToClose as _wants, withLink as _withLink } from "../../supabase/functions/_shared/whatsappAutomation";
+describe("quero fechar", () => {
+  it("entende quero / pode fechar", () => {
+    for (const t of ["QUERO", "quero sim!", "Pode fechar", "vou querer", "Fechado."]) expect(_wants(t)).toBe(true);
+    for (const t of ["quero saber o preço do 20cm", "não quero", "quanto fica?"]) expect(_wants(t)).toBe(false);
+  });
+  it("{link} some sem link", () => {
+    expect(_withLink("Oi\nFeche: {link}\nAbraço", null)).toBe("Oi\nAbraço");
+    expect(_withLink("Feche: {link}", "L")).toBe("Feche: L");
+  });
+});

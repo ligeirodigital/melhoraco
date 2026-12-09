@@ -16,7 +16,7 @@ import postgres from "npm:postgres@3.4.4";
 import {
   desiredNumberFromNotes, dueStep, fillTemplate, fillVars, firstName, isQuoteMessage, quoteValues, renderOutreach, renderPostsale,
   renderSiteFollowup, withinOutreachHours,
-  withinSendingHours, withoutPhotoLine,
+  withinSendingHours, withoutPhotoLine, withLink,
   type AutomationSettings, type Sequence,
 } from "../_shared/whatsappAutomation.ts";
 import { appSecret, sendEvolutionMedia, sendEvolutionText } from "../_shared/evolutionSend.ts";
@@ -87,7 +87,7 @@ Deno.serve(async (req) => {
       and (s.status in ('aprovado', 'recusado') or s.created_at < now() - interval '14 days')`;
 
   const leads = await sql`
-    select l.contact_phone, l.contact_name, l.followup_seq, l.followup_step, l.followup_last_at,
+    select l.contact_phone, l.contact_name, l.followup_seq, l.followup_step, l.followup_last_at, l.quote_id,
       (select max(sent_at) from melhoraco.whatsapp_messages m where m.contact_phone = l.contact_phone and m.direction = 'in') as last_in,
       (select max(sent_at) from melhoraco.whatsapp_messages m where m.contact_phone = l.contact_phone and m.direction = 'out') as last_out,
       (select min(sent_at) from melhoraco.whatsapp_messages m where m.contact_phone = l.contact_phone and m.direction = 'out') as first_out,
@@ -122,6 +122,15 @@ Deno.serve(async (req) => {
 
     let text: string | null = fillTemplate(template(settings, due.seq, due.step), firstName(l.contact_name));
     if (due.seq === "orcamento") text = fillVars(text, quoteValues(l.quote_body));
+    // {link}: página do orçamento (link curto). Sem orçamento em aberto, a linha do link sai.
+    if (text && text.includes("{link}")) {
+      const [row] = l.quote_id
+        ? await sql`select case when coalesce(payment_status, '') <> 'paid' and coalesce(status, '') = 'pendente'
+                               then melhoraco.quote_page_url(id) end as url
+                    from melhoraco.quotes where id = ${l.quote_id}`
+        : [];
+      text = withLink(text, row?.url ?? null);
+    }
     const photo = due.seq === "abertura" && due.step === 2 ? settings.a2_media_url : null;
     if (text && due.seq === "abertura" && due.step === 2 && !photo) text = withoutPhotoLine(text);
 
