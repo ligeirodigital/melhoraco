@@ -615,6 +615,34 @@ export interface CatchupFacts {
   hadBefore: boolean;           // já conversava com a loja antes destas mensagens
   knownClient: boolean;
   openQuote: "pendente" | "aprovado" | null;
+  lastText?: string | null;     // texto da última mensagem do cliente
+  lastType?: string | null;     // tipo (text, audio, sticker...)
+}
+
+const CLOSER_RE = new RegExp(
+  "\\b(ok|okay|blz|beleza|certo|valeu|vlw|obrigad[oa]?|obg|obgd[oa]?|grat[oa]|agradec\\w*|nao|vou ver|vou pensar|vou pesquisar|" +
+  "vou analisar|vou olhar|depois|retorno|em breve|mais tarde|outro momento|proximo ano|ja comprei|salvei|boa noite|tchau|" +
+  "ate mais|show|perfeito|entendi|combinado)\\b",
+);
+
+/**
+ * Mensagem que encerra a conversa ("ok", "obrigada", "vou pensar", "não", figurinha, só emoji): não pede
+ * resposta. O robô não retoma (o aviso de cliente esperando continua avisando a equipe).
+ */
+export function isConversationCloser(text: string | null | undefined, type?: string | null): boolean {
+  if (type === "sticker" || type === "reaction") return true;
+  const t = strip(text ?? "").replace(/\[(figurinha|imagem|video|audio)\]/g, " ").replace(/[^\p{L}\p{N}?\s]/gu, " ").replace(/\s+/g, " ").trim();
+  if (!t) return type === "text" || type === "sticker";
+  if (t.length > 80 || /\d/.test(t)) return false;
+  // Pergunta pede resposta, a não ser que venha com despedida ("vou ver? obrigado, boa noite").
+  if (t.includes("?") && !/\b(obrigad[oa]?|obg|obgd[oa]?|boa noite|tchau|ate mais)\b/.test(t)) return false;
+  return CLOSER_RE.test(t);
+}
+
+/** "Vi sua mensagem, já te respondo" só faz sentido até 24h depois; mais velho, só avisa a equipe. */
+export const CATCHUP_HOLD_MAX_AGE_H = 24;
+export function shouldSendHold(lastIn: string, now = new Date()): boolean {
+  return now.getTime() - t(lastIn) <= CATCHUP_HOLD_MAX_AGE_H * 3_600_000;
 }
 
 /** Quem o robô deve retomar e como; null = não mexe (respondido, cedo demais, velho demais ou pessoal). */
@@ -625,6 +653,7 @@ export function catchupKind(f: CatchupFacts, now = new Date()): CatchupKind | nu
   const ageMin = (now.getTime() - lastIn) / 60_000;
   if (ageMin < CATCHUP_MIN_WAIT_MIN || ageMin > CATCHUP_MAX_AGE_H * 60) return null;
   if (f.leadStopReason === "cliente pediu para parar") return null;
+  if (f.lastType !== undefined && isConversationCloser(f.lastText, f.lastType)) return null;
   if (f.isLead && !f.leadStopReason) return "lead";
   if (f.openQuote === "aprovado") return "pedido";
   if (f.openQuote === "pendente") return "orcamento";
