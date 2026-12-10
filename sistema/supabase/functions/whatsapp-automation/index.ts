@@ -14,7 +14,7 @@
 // celular da equipe quando um cliente espera resposta há mais de N minutos (seg–sáb 8h–19h).
 import postgres from "npm:postgres@3.4.4";
 import {
-  catchupKind, catchupPriority, DEFAULT_CATCHUP_HOLD_TEXT, type CatchupKind,
+  catchupKind, catchupPriority, DEFAULT_CATCHUP_HOLD_TEXT, shouldSendHold, type CatchupKind,
   desiredNumberFromNotes, dueStep, fillTemplate, fillVars, firstName, isQuoteMessage, quoteValues, renderOutreach, renderPostsale,
   renderSiteFollowup, withinOutreachHours,
   withinSendingHours, withoutPhotoLine, withLink,
@@ -463,13 +463,13 @@ async function sendCatchup(settings: AutomationSettings): Promise<Record<string,
   if (!withinSendingHours()) return { skipped: "fora do horário" };
   const rows = await sql`
     with last as (
-      select distinct on (contact_phone) contact_phone, direction, sent_at
+      select distinct on (contact_phone) contact_phone, direction, sent_at, body, message_type
       from melhoraco.whatsapp_messages
       where sent_at > now() - interval '7 days' and contact_phone not like 'lid:%'
         and message_type not in ('reaction', 'protocol')
       order by contact_phone, sent_at desc
     )
-    select l.contact_phone, l.sent_at as last_in,
+    select l.contact_phone, l.sent_at as last_in, l.body as last_text, l.message_type as last_type,
       (select max(sent_at) from melhoraco.whatsapp_messages m where m.contact_phone = l.contact_phone and m.direction = 'out') as last_out,
       wl.contact_phone is not null as is_lead, wl.stop_reason, wl.stopped_at, wl.contact_name as lead_name,
       exists (select 1 from melhoraco.whatsapp_messages m where m.contact_phone = l.contact_phone
@@ -497,6 +497,7 @@ async function sendCatchup(settings: AutomationSettings): Promise<Record<string,
         lastIn: iso(r.last_in)!, lastOut: iso(r.last_out), handledIn: iso(r.handled_in),
         isLead: r.is_lead, leadStopReason: r.stopped_at ? (r.stop_reason ?? "parado") : null,
         hadBefore: r.had_before, knownClient: r.known_client, openQuote: r.open_quote ?? null,
+        lastText: r.last_text ?? null, lastType: r.last_type ?? null,
       }),
     }))
     .filter((x): x is { r: typeof rows[number]; kind: CatchupKind } => !!x.kind)
@@ -520,8 +521,10 @@ async function sendCatchup(settings: AutomationSettings): Promise<Record<string,
   }
   if (sent === 0 && kind !== "novo") {
     // O robô não soube responder: avisa que viu (no máximo 1 vez por dia) e chama a equipe.
+    // Só avisa o cliente se a mensagem é das últimas 24h (dias depois, "já te respondo" soa estranho);
+    // no máximo 1 aviso por dia. A equipe recebe o push de qualquer forma.
     const recentHold = r.hold_at && Date.now() - new Date(r.hold_at).getTime() < 24 * 3_600_000;
-    if (!recentHold) {
+    if (!recentHold && shouldSendHold(iso(r.last_in)!)) {
       const text = fillTemplate(settings.catchup_hold_text?.trim() || DEFAULT_CATCHUP_HOLD_TEXT, firstName(r.lead_name ?? r.push_name));
       const hold = await sendEvolutionText(sql, phone, text, { automation: "catchup_hold", kind });
       if (hold.ok) {
