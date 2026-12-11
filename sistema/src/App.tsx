@@ -82,6 +82,13 @@ const ProtectedRoute = ({ children }: { children: React.ReactNode }) => {
   return <>{children}</>;
 };
 
+/** Tela de login em /auth: quem já entrou vai para o sistema (antes ficava parado no formulário depois de sair e entrar de novo). */
+const AuthRoute = () => {
+  const { user, loading } = useAuth();
+  if (user && !loading) return <Navigate to="/" replace />;
+  return <AuthPage />;
+};
+
 /** Investidor (sem ser administrador) cai direto no painel de comissão. */
 const HomeRoute = () => {
   const { isAdmin, isInvestor } = useAuth();
@@ -104,7 +111,7 @@ const App = () => (
             </div>
           }>
             <Routes>
-              <Route path="/auth" element={<AuthPage />} />
+              <Route path="/auth" element={<AuthRoute />} />
               <Route path="/revendedores" element={<ResellerLP />} />
               <Route path="/p/:slug" element={<ErrorBoundary scope="public-page"><PublicPage /></ErrorBoundary>} />
               <Route path="/pagar/:code" element={<ErrorBoundary scope="pay-link"><PayLinkPage /></ErrorBoundary>} />
