@@ -53,6 +53,8 @@ Deno.serve(async (req) => {
 
   // Orçamento feito à mão: manda o resumo + link da página do orçamento para o telefone do cliente.
   if (body.quote_id) return await sendQuote(String(body.quote_id), userData.user.id);
+  // Conversa do Instagram (contato 'ig:<id>'): responde pelo Direct.
+  if (String(body.to ?? "").startsWith("ig:")) return await sendInstagram(String(body.to), String(body.text ?? "").trim(), userData.user.id);
   const to = String(body.to ?? "").replace(/\D/g, "");
   const text = String(body.text ?? "").trim();
   if (!to || !text) return json({ error: "Informe o número e a mensagem" }, 400);
@@ -205,4 +207,34 @@ async function sendQuote(quoteId: string, userId: string | null) {
             ${sql.json({ response: out, sent_by: userId, provider, automation: "manual_quote", quote_id: quoteId })})
     on conflict (wa_message_id) do update set body = excluded.body`;
   return json({ ok: true, wa_message_id: waId, to });
+}
+
+/** Resposta no Direct do Instagram: só dentro de 24h da última mensagem do cliente (regra da Meta). */
+async function sendInstagram(contact: string, text: string, userId: string) {
+  const igsid = contact.slice(3).replace(/\D/g, "");
+  if (!igsid || !text) return json({ error: "Informe a mensagem" }, 400);
+  if (text.length > 1000) return json({ error: "Mensagem longa demais para o Instagram (máx. 1000 caracteres)" }, 400);
+  const [last] = await sql`
+    select max(sent_at) as at from melhoraco.whatsapp_messages where contact_phone = ${contact} and direction = 'in'`;
+  const lastIn = last?.at ? new Date(last.at as string).getTime() : 0;
+  if (!lastIn || Date.now() - lastIn > WINDOW_MS) {
+    return json({ error: "A janela de 24h do Instagram fechou: só dá para responder quando o cliente mandar mensagem de novo.", code: "window_closed" }, 409);
+  }
+  const token = await secret("instagram_access_token");
+  if (!token) return json({ error: "Instagram ainda não conectado.", code: "not_configured" }, 412);
+  const res = await fetch("https://graph.instagram.com/v25.0/me/messages", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ recipient: { id: igsid }, message: { text } }),
+  });
+  const out = await res.json().catch(() => ({}));
+  if (!res.ok || out?.error) return json({ error: out?.error?.message ?? `Erro ${res.status} do Instagram`, code: "instagram_error" }, 502);
+  const mid = out?.message_id ?? null;
+  const [row] = await sql`
+    insert into melhoraco.whatsapp_messages
+      (wa_message_id, direction, contact_phone, message_type, body, status, status_updated_at, sent_at, raw)
+    values (${mid}, 'out', ${contact}, 'text', ${text}, 'sent', now(), now(), ${sql.json({ channel: "instagram", response: out, sent_by: userId })})
+    on conflict (wa_message_id) do update set body = excluded.body
+    returning id`;
+  return json({ ok: true, id: row?.id ?? null, wa_message_id: mid });
 }

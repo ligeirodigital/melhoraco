@@ -79,3 +79,10 @@ describe("filtros da lista", () => {
     expect(matchesSearch(c, "joão", "Maria Silva")).toBe(false);
   });
 });
+
+import { formatWaPhone as _fmt } from "./whatsappInbox";
+describe("contato do Instagram", () => {
+  it("aparece como Instagram", () => {
+    expect(_fmt("ig:17841400000000000")).toBe("Instagram");
+  });
+});

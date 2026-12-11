@@ -36,6 +36,7 @@ export const phoneKey = (phone: string | null | undefined) => {
 
 /** Formata 5585999998888 como (85) 99999-8888; outros formatos voltam como vieram. */
 export function formatWaPhone(phone: string | null | undefined): string {
+  if (phone?.startsWith("ig:")) return "Instagram";
   const d = digits(phone);
   const local = d.startsWith("55") && (d.length === 12 || d.length === 13) ? d.slice(2) : null;
   if (!local) return d ? `+${d}` : "";
