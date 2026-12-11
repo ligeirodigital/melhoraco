@@ -230,7 +230,9 @@ function Thread({
   const [sending, setSending] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const hoursLeft = windowHoursLeft(conversation.lastInboundAt);
-  const viaWeb = provider === "evolution";
+  // Conversa do Instagram (contato 'ig:<id>'): Direct, com janela de 24h como a API oficial.
+  const isInstagram = conversation.phone.startsWith("ig:");
+  const viaWeb = provider === "evolution" && !isInstagram;
   const open = viaWeb ? !!conversation.lastInboundAt : hoursLeft > 0;
 
   useEffect(() => {
@@ -342,6 +344,13 @@ function Thread({
           <p className="text-[11px] text-muted-foreground">
             Janela de atendimento aberta por mais {Math.floor(hoursLeft)}h{" "}
             {conversation.lastInboundAt && `(última mensagem do cliente ${formatDistanceToNowStrict(new Date(conversation.lastInboundAt), { locale: ptBR, addSuffix: true })})`}.
+          </p>
+        ) : isInstagram ? (
+          <p className="text-xs text-amber-700 bg-amber-50 rounded-lg px-3 py-2">
+            A janela de 24h do Instagram fechou: só dá para responder por aqui quando o cliente mandar mensagem de novo.{" "}
+            <a className="underline font-bold" href="https://www.instagram.com/direct/inbox/" target="_blank" rel="noreferrer">
+              Abrir o Direct <ExternalLink className="w-3 h-3 inline" />
+            </a>
           </p>
         ) : (
           <p className="text-xs text-amber-700 bg-amber-50 rounded-lg px-3 py-2">

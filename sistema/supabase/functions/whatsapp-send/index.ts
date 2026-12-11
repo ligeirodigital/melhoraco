@@ -26,6 +26,18 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (req.method !== "POST") return json({ error: "Método não permitido" }, 405);
 
+  let body: { to?: string; text?: string; quote_id?: string };
+  try { body = await req.json(); } catch { return json({ error: "Pedido inválido" }, 400); }
+
+  // Chamado pelo banco quando um orçamento manual é salvo (gatilho em quote_items, com o segredo do cron).
+  const cronSecret = req.headers.get("x-cron-secret");
+  if (cronSecret) {
+    const expected = await secret("automation_cron_secret");
+    if (!expected || cronSecret !== expected) return json({ error: "forbidden" }, 403);
+    if (!body.quote_id) return json({ error: "Informe o orçamento" }, 400);
+    return await sendQuote(String(body.quote_id), null);
+  }
+
   const auth = req.headers.get("Authorization") ?? "";
   const userClient = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_ANON_KEY")!, {
     global: { headers: { Authorization: auth } },
@@ -39,11 +51,10 @@ Deno.serve(async (req) => {
   ]);
   if (!admin && !editor) return json({ error: "Sem permissão para responder no WhatsApp" }, 403);
 
-  let body: { to?: string; text?: string; quote_id?: string };
-  try { body = await req.json(); } catch { return json({ error: "Pedido inválido" }, 400); }
-
   // Orçamento feito à mão: manda o resumo + link da página do orçamento para o telefone do cliente.
   if (body.quote_id) return await sendQuote(String(body.quote_id), userData.user.id);
+  // Conversa do Instagram (contato 'ig:<id>'): responde pelo Direct.
+  if (String(body.to ?? "").startsWith("ig:")) return await sendInstagram(String(body.to), String(body.text ?? "").trim(), userData.user.id);
   const to = String(body.to ?? "").replace(/\D/g, "");
   const text = String(body.text ?? "").trim();
   if (!to || !text) return json({ error: "Informe o número e a mensagem" }, 400);
@@ -151,7 +162,7 @@ export function quoteMessage(q: { name: string | null; total: number; deadline: 
   return `Olá${first ? `, ${first}` : ""}! Aqui é a Melhoraço 👋\n\nSeu orçamento Melhoraço ✅\n${lines.join("\n")}\n\nTotal: por *${brl(q.total)}*\n💳 ou 3x de ${brl(q.total / 3)} sem juros no cartão${prazo}\n\n👉 Veja os detalhes e feche pelo link (Pix ou cartão, entrega ou retirada):\n${q.link}`;
 }
 
-async function sendQuote(quoteId: string, userId: string) {
+async function sendQuote(quoteId: string, userId: string | null) {
   const [q] = await sql`
     select q.id, q.client_view_token, q.deadline, q.status, q.payment_status, c.name, c.phone,
            melhoraco.quote_total(q.id)::float as total
@@ -166,6 +177,12 @@ async function sendQuote(quoteId: string, userId: string) {
   const [base, apiKey, instance] = await Promise.all([secret("evolution_url"), secret("evolution_api_key"), secret("evolution_instance")]);
   if (!base || !apiKey || !instance) return json({ error: "Evolution API ainda não configurada.", code: "not_configured" }, 412);
 
+  // Uma vez só por orçamento (o banco e a tela podem pedir ao mesmo tempo).
+  const claimed = await sql`
+    update melhoraco.quotes set manual_quote_sent_at = now()
+    where id = ${quoteId} and manual_quote_sent_at is null returning id`;
+  if (!claimed.length) return json({ ok: true, skipped: "already_sent" });
+
   const items = await sql`select product_name, quantity from melhoraco.quote_items where quote_id = ${quoteId} order by created_at`;
   const [{ url: link }] = await sql`select melhoraco.quote_page_url(${quoteId}) as url`;
   const text = quoteMessage({ name: q.name as string | null, total: Number(q.total), deadline: q.deadline as string | null, link }, items as never);
@@ -177,7 +194,9 @@ async function sendQuote(quoteId: string, userId: string) {
   });
   const out = await res.json().catch(() => ({}));
   if (!res.ok) {
+    await sql`update melhoraco.quotes set manual_quote_sent_at = null where id = ${quoteId}`;
     const msg = out?.response?.message?.[0] ?? out?.message ?? `Erro ${res.status} da Evolution API`;
+    console.error("manual-quote", quoteId, res.status, msg);
     return json({ error: typeof msg === "string" ? msg : JSON.stringify(msg), code: "evolution_error" }, 502);
   }
   const waId = out?.key?.id ?? null;
@@ -188,4 +207,34 @@ async function sendQuote(quoteId: string, userId: string) {
             ${sql.json({ response: out, sent_by: userId, provider, automation: "manual_quote", quote_id: quoteId })})
     on conflict (wa_message_id) do update set body = excluded.body`;
   return json({ ok: true, wa_message_id: waId, to });
+}
+
+/** Resposta no Direct do Instagram: só dentro de 24h da última mensagem do cliente (regra da Meta). */
+async function sendInstagram(contact: string, text: string, userId: string) {
+  const igsid = contact.slice(3).replace(/\D/g, "");
+  if (!igsid || !text) return json({ error: "Informe a mensagem" }, 400);
+  if (text.length > 1000) return json({ error: "Mensagem longa demais para o Instagram (máx. 1000 caracteres)" }, 400);
+  const [last] = await sql`
+    select max(sent_at) as at from melhoraco.whatsapp_messages where contact_phone = ${contact} and direction = 'in'`;
+  const lastIn = last?.at ? new Date(last.at as string).getTime() : 0;
+  if (!lastIn || Date.now() - lastIn > WINDOW_MS) {
+    return json({ error: "A janela de 24h do Instagram fechou: só dá para responder quando o cliente mandar mensagem de novo.", code: "window_closed" }, 409);
+  }
+  const token = await secret("instagram_access_token");
+  if (!token) return json({ error: "Instagram ainda não conectado.", code: "not_configured" }, 412);
+  const res = await fetch("https://graph.instagram.com/v25.0/me/messages", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ recipient: { id: igsid }, message: { text } }),
+  });
+  const out = await res.json().catch(() => ({}));
+  if (!res.ok || out?.error) return json({ error: out?.error?.message ?? `Erro ${res.status} do Instagram`, code: "instagram_error" }, 502);
+  const mid = out?.message_id ?? null;
+  const [row] = await sql`
+    insert into melhoraco.whatsapp_messages
+      (wa_message_id, direction, contact_phone, message_type, body, status, status_updated_at, sent_at, raw)
+    values (${mid}, 'out', ${contact}, 'text', ${text}, 'sent', now(), now(), ${sql.json({ channel: "instagram", response: out, sent_by: userId })})
+    on conflict (wa_message_id) do update set body = excluded.body
+    returning id`;
+  return json({ ok: true, id: row?.id ?? null, wa_message_id: mid });
 }
