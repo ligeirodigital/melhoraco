@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 // Atendimento pelo WhatsApp: conversas, lista do dia e automação do roteiro.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -194,11 +195,14 @@ function RobotToggle({ phone }: { phone: string }) {
       size="sm"
       onClick={toggle}
       disabled={busy}
+      aria-label={paused ? "Retomar robô" : "Pausar robô"}
       title={paused ? `Robô pausado${lead.data.stop_reason ? ` (${lead.data.stop_reason})` : ""}` : "Robô ativo: abertura, orçamento na hora e follow-ups"}
       className={cn(paused ? "text-muted-foreground" : "text-emerald-700 border-emerald-200")}
     >
-      <Bot className="w-4 h-4 mr-1" />
-      {paused ? <><Play className="w-3.5 h-3.5 mr-1" /> Retomar robô</> : <><Pause className="w-3.5 h-3.5 mr-1" /> Pausar robô</>}
+      <Bot className="w-4 h-4 sm:mr-1" />
+      {paused
+        ? <><Play className="w-3.5 h-3.5 sm:mr-1" /><span className="hidden sm:inline">Retomar robô</span></>
+        : <><Pause className="w-3.5 h-3.5 sm:mr-1" /><span className="hidden sm:inline">Pausar robô</span></>}
     </Button>
   );
 }
@@ -209,6 +213,7 @@ function Thread({
   canSend,
   provider,
   onBack,
+  fullscreen = false,
 }: {
   conversation: WaConversation;
   client?: { id: string; name: string };
@@ -216,18 +221,31 @@ function Thread({
   /** 'cloud' = API oficial (janela de 24h); 'evolution' = WhatsApp Web, sem janela. */
   provider: string;
   onBack?: () => void;
+  /** Celular: a conversa ocupa a tela toda (como no WhatsApp), com o orçamento e o campo sempre à vista. */
+  fullscreen?: boolean;
 }) {
   const { session } = useAuth();
   const queryClient = useQueryClient();
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
-  const bottomRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
   const hoursLeft = windowHoursLeft(conversation.lastInboundAt);
   const viaWeb = provider === "evolution";
   const open = viaWeb ? !!conversation.lastInboundAt : hoursLeft > 0;
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ block: "end" });
+    // Rola só a lista de mensagens (scrollIntoView rolava a página inteira e escondia o topo no iPhone).
+    const el = scrollRef.current;
+    if (!el) return;
+    const toEnd = () => { el.scrollTop = el.scrollHeight; };
+    toEnd();
+    // O painel do orçamento carrega depois e encolhe a área: continua mostrando a última mensagem.
+    let atEnd = true;
+    const onScroll = () => { atEnd = el.scrollHeight - el.scrollTop - el.clientHeight < 40; };
+    const ro = new ResizeObserver(() => { if (atEnd) toEnd(); });
+    ro.observe(el);
+    el.addEventListener("scroll", onScroll, { passive: true });
+    return () => { ro.disconnect(); el.removeEventListener("scroll", onScroll); };
   }, [conversation.phone, conversation.messages.length]);
 
   /** Envia um texto na conversa (campo de resposta e botões do orçamento). */
@@ -264,8 +282,11 @@ function Thread({
   const title = client?.name || conversation.name || formatWaPhone(conversation.phone);
 
   return (
-    <div className="flex flex-col h-full min-h-0">
-      <header className="flex items-center gap-3 px-4 py-3 border-b bg-white">
+    <div className={cn(
+      "flex flex-col min-h-0",
+      fullscreen ? "fixed inset-0 z-[60] bg-white h-[100dvh] pt-[env(safe-area-inset-top)]" : "h-full",
+    )}>
+      <header className={cn("flex items-center border-b bg-white", fullscreen ? "gap-2 px-2 py-2" : "gap-3 px-4 py-3")}>
         {onBack && (
           <Button variant="ghost" size="icon" onClick={onBack} aria-label="Voltar para as conversas">
             <ArrowLeft className="w-4 h-4" />
@@ -280,8 +301,8 @@ function Thread({
         </div>
         <RobotToggle phone={conversation.phone} />
         {client ? (
-          <Button asChild variant="outline" size="sm">
-            <Link to="/clients"><UserIcon className="w-4 h-4 mr-1" /> Cliente</Link>
+          <Button asChild variant="outline" size="sm" aria-label="Cliente">
+            <Link to="/clients"><UserIcon className="w-4 h-4 sm:mr-1" /><span className="hidden sm:inline">Cliente</span></Link>
           </Button>
         ) : null}
       </header>
@@ -293,7 +314,7 @@ function Thread({
         onSend={sendText}
       />
 
-      <div className="flex-1 overflow-y-auto px-4 py-4 space-y-2 bg-[#efeae2]/60">
+      <div ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-4 space-y-2 bg-[#efeae2]/60">
         {conversation.messages.map((m: WaMessage) => (
           <div key={m.id} className={cn("flex", m.direction === "out" ? "justify-end" : "justify-start")}>
             <div
@@ -310,10 +331,9 @@ function Thread({
             </div>
           </div>
         ))}
-        <div ref={bottomRef} />
       </div>
 
-      <footer className="border-t bg-white p-3 space-y-2">
+      <footer className={cn("border-t bg-white p-3 space-y-2", fullscreen && "pb-[max(env(safe-area-inset-bottom),0.75rem)]")}>
         {viaWeb ? (
           <p className="text-[11px] text-muted-foreground">
             Conectado pelo WhatsApp do celular: a resposta sai do número da loja e aparece também no aparelho.
@@ -343,9 +363,10 @@ function Thread({
                 void send();
               }
             }}
-            placeholder={canSend ? (open ? "Escreva a resposta… (Enter envia, Shift+Enter quebra linha)" : viaWeb ? "Aguardando o cliente escrever" : "Janela fechada") : "Envio ainda não conectado"}
+            placeholder={canSend ? (open ? (fullscreen ? "Escreva a resposta…" : "Escreva a resposta… (Enter envia, Shift+Enter quebra linha)") : viaWeb ? "Aguardando o cliente escrever" : "Janela fechada") : "Envio ainda não conectado"}
             disabled={!open || !canSend || sending}
-            className="resize-none"
+            // 16px no celular: abaixo disso o iPhone dá zoom na tela ao tocar no campo.
+            className="resize-none text-base md:text-sm"
           />
           <Button onClick={send} disabled={!open || !canSend || sending || !text.trim()} aria-label="Enviar">
             {sending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
@@ -600,7 +621,21 @@ export default function WhatsAppPage() {
               )}
             </div>
           )}
-          {showThread && current ? (
+          {showThread && current && isMobile ? (
+            // Portal no <body>: a animação de entrada do layout usa transform e prenderia o "fixed".
+            createPortal(
+              <Thread
+                key={current.phone}
+                conversation={current}
+                client={clientsByKey.get(phoneKey(current.phone))}
+                canSend={canSend}
+                provider={providerName}
+                onBack={() => setSelected(null)}
+                fullscreen
+              />,
+              document.body,
+            )
+          ) : showThread && current ? (
             <Thread
               key={current.phone}
               conversation={current}

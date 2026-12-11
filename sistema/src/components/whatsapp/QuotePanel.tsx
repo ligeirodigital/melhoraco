@@ -165,7 +165,7 @@ export function QuotePanel({
       </div>
 
       {!paid && hasItems && q.status !== "recusado" && (
-        <div className="flex flex-wrap gap-1.5">
+        <div className="flex gap-1.5 overflow-x-auto -mx-1 px-1 pb-0.5 [&>button]:shrink-0">
           {pending && (
             <Button size="sm" variant={confirmApprove ? "default" : "outline"} onClick={approve} disabled={busy !== null}>
               {busy === "approve" ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4 mr-1" />}
