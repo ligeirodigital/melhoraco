@@ -98,7 +98,10 @@ export function PixReceiptsCard() {
   const decide = async (r: PixReceiptRow, ok: boolean) => {
     if (ok && !(await confirmAction({
       title: "Confirmar o pagamento?",
-      description: `O pedido de ${r.quote?.client?.name ?? "cliente"} passa para Pago (${brl(r.amount ?? r.expected_total)}) e o cliente recebe o aviso de pagamento confirmado.`,
+      // Comprovante menor que o pedido vira pagamento parcial: o pedido só fica Pago quando o total entrar.
+      description: r.amount != null && r.expected_total != null && Number(r.amount) < Number(r.expected_total) - 0.009
+        ? `Registra ${brl(r.amount)} como recebido no pedido de ${r.quote?.client?.name ?? "cliente"} (total ${brl(r.expected_total)}). O pedido continua com o restante a receber.`
+        : `O pedido de ${r.quote?.client?.name ?? "cliente"} passa para Pago (${brl(r.amount ?? r.expected_total)}) e o cliente recebe o aviso de pagamento confirmado.`,
       confirmLabel: "Confirmar",
     }))) return;
     setBusy(r.id);
