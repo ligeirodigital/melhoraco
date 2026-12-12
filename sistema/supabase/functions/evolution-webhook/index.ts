@@ -4,7 +4,7 @@
 import postgres from "npm:postgres@3.4.4";
 import {
   adInfo, brlShort, brlToNumber, cardClosingMessage, detectInstallChoice, detectPayChoice, detectSizeUpgrade, digitItems, INSTALL_FEE, fillFaqAnswer, fillTemplate, firstName,
-  isStopRequest, matchesKeywords, matchFaq, parseHouseNumber, pixLinkClosingMessage, QUOTE_MARKER, quoteValues,
+  isRestartRequest, isStopRequest, matchesKeywords, matchFaq, parseHouseNumber, pixLinkClosingMessage, QUOTE_MARKER, quoteValues,
   houseNumberInSentence, parseAiAnswer, parseSizedHouse, withCheckoutLink, detectWantsToClose, referralCandidates, referralLine, renderDeposit, renderHousesQuote, renderInstallQuote, renderSizeQuote, withUpsell,
   type AutomationSettings,
 } from "../_shared/whatsappAutomation.ts";
@@ -260,7 +260,13 @@ async function handleInbound(phone: string, pushName: string | null, text: strin
 
   const [lead] = await sql`select * from melhoraco.whatsapp_leads where contact_phone = ${phone}`;
   if (lead) {
-    if (lead.stopped_at) return;
+    if (lead.stopped_at) {
+      // Disse que não ia querer e agora mandou "QUERO": atendimento recomeça do início.
+      if (["cliente não quer", "cliente pediu para parar"].includes(lead.stop_reason) && isRestartRequest(text)) {
+        await restartLead(lead, phone, pushName, settings);
+      }
+      return;
+    }
     if (isStopRequest(text)) {
       await sql`update melhoraco.whatsapp_leads set stopped_at = now(), stop_reason = 'cliente pediu para parar' where contact_phone = ${phone}`;
       return;
@@ -311,17 +317,55 @@ async function handleInbound(phone: string, pushName: string | null, text: strin
     }
   }
 
-  if (settings.auto_reply_enabled) {
-    // Como no roteiro: o vídeo/foto primeiro, depois o texto da abertura.
-    if (settings.opening_media_url) {
-      const media = await sendEvolutionMedia(sql, phone, settings.opening_media_url, "", { automation: "opening_media" });
-      if (!media.ok) console.error("opening-media", media.error);
-    }
-    const body = fillTemplate(settings.auto_reply_text, firstName(pushName));
-    const sent = await sendEvolutionText(sql, phone, body, { automation: "auto_reply" });
-    if (sent.ok) await sql`update melhoraco.whatsapp_leads set auto_reply_at = now() where contact_phone = ${phone}`;
-    else console.error("auto-reply", sent.error);
+  if (settings.auto_reply_enabled) await sendOpening(phone, pushName, settings);
+}
+
+/** Abertura do roteiro: o vídeo/foto primeiro, depois o texto. */
+async function sendOpening(phone: string, pushName: string | null, settings: AutomationSettings) {
+  if (settings.opening_media_url) {
+    const media = await sendEvolutionMedia(sql, phone, settings.opening_media_url, "", { automation: "opening_media" });
+    if (!media.ok) console.error("opening-media", media.error);
   }
+  const body = fillTemplate(settings.auto_reply_text, firstName(pushName));
+  const sent = await sendEvolutionText(sql, phone, body, { automation: "auto_reply" });
+  if (sent.ok) await sql`update melhoraco.whatsapp_leads set auto_reply_at = now() where contact_phone = ${phone}`;
+  else console.error("auto-reply", sent.error);
+}
+
+/**
+ * Cliente marcado como "não vai querer" (ou que pediu para parar) mandou "QUERO": orçamento novo,
+ * lead zerado (sem casas, follow-ups e fechamento antigos) e a abertura do roteiro de novo.
+ */
+async function restartLead(lead: any, phone: string, pushName: string | null, settings: AutomationSettings) {
+  const claimed = await sql`
+    update melhoraco.whatsapp_leads set stopped_at = null, stop_reason = null, followup_step = 0, followup_seq = null,
+      followup_last_at = null, houses = '{}', faq_sent = '{}'::jsonb, closing_sent_at = null, closing_method = null,
+      shipping_quote = null, shipping_choice = null, address_asked_at = null, address_done_at = null, audio_reply_at = null,
+      first_text = '[voltou com QUERO]'
+    where contact_phone = ${phone} and stopped_at is not null returning contact_phone`;
+  if (!claimed.length) return; // outra entrega do mesmo evento já recomeçou
+  try {
+    const [owner] = await sql`select user_id from melhoraco.user_roles where role = ${OWNER_ROLE} order by user_id limit 1`;
+    if (owner) {
+      let clientId = lead.client_id as string | null;
+      if (!clientId) {
+        const name = (pushName ?? "").trim() || `WhatsApp ${localPhone(phone)}`;
+        const [client] = await sql`
+          insert into melhoraco.clients (user_id, name, phone, notes)
+          values (${owner.user_id}, ${name}, ${localPhone(phone)}, 'Cadastrado automaticamente pelo WhatsApp') returning id`;
+        clientId = client.id;
+      }
+      const [quote] = await sql`
+        insert into melhoraco.quotes (user_id, client_id, status, stage, source, lead_origin, is_lead, notes, next_follow_up_at)
+        values (${owner.user_id}, ${clientId}, 'pendente', 'pendente', 'whatsapp', 'WhatsApp', true,
+                'Cliente voltou com QUERO depois de dizer que não ia querer.', (now() at time zone 'America/Fortaleza')::date + 1)
+        returning id`;
+      await sql`update melhoraco.whatsapp_leads set client_id = ${clientId}, quote_id = ${quote.id} where contact_phone = ${phone}`;
+    }
+  } catch (e) {
+    console.error("restart-quote", e);
+  }
+  await sendOpening(phone, pushName ?? lead.contact_name ?? null, settings);
 }
 
 /** Última mensagem de orçamento ("Seu orçamento Melhoraço") enviada ao contato, pelo robô ou pelo atendente. */

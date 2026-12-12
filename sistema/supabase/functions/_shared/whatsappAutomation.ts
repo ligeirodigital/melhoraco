@@ -137,6 +137,12 @@ export function isStopRequest(text: string | null | undefined): boolean {
     /(nao (tenho|tenho mais) interesse|nao quero mais|para de (me )?mandar|nao me mande)/.test(t);
 }
 
+/** "Quero" de quem tinha dito que não ia querer: recomeça o atendimento do início. */
+export function isRestartRequest(text: string | null | undefined): boolean {
+  const t = strip(text ?? "").trim().replace(/[!.\s]+$/g, "");
+  return t.length <= 40 && /^(oi,? |ola,? )?(sim,? )?(eu )?quero\b/.test(t);
+}
+
 /** Hora local de Fortaleza (UTC-3, sem horário de verão). */
 export function fortalezaHour(now = new Date()): number {
   return (now.getUTCHours() + 21) % 24;
