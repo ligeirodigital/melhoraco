@@ -26,7 +26,7 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (req.method !== "POST") return json({ error: "Método não permitido" }, 405);
 
-  let body: { to?: string; text?: string; quote_id?: string };
+  let body: { to?: string; text?: string; quote_id?: string; status_id?: string };
   try { body = await req.json(); } catch { return json({ error: "Pedido inválido" }, 400); }
 
   // Chamado pelo banco quando um orçamento manual é salvo (gatilho em quote_items, com o segredo do cron).
@@ -34,6 +34,8 @@ Deno.serve(async (req) => {
   if (cronSecret) {
     const expected = await secret("automation_cron_secret");
     if (!expected || cronSecret !== expected) return json({ error: "forbidden" }, 403);
+    // Pagamento confirmado: o banco chama na hora (gatilho em whatsapp_status_queue).
+    if (body.status_id) return await sendStatusNow(String(body.status_id));
     if (!body.quote_id) return json({ error: "Informe o orçamento" }, 400);
     return await sendQuote(String(body.quote_id), null);
   }
@@ -237,4 +239,77 @@ async function sendInstagram(contact: string, text: string, userId: string) {
     on conflict (wa_message_id) do update set body = excluded.body
     returning id`;
   return json({ ok: true, id: row?.id ?? null, wa_message_id: mid });
+}
+
+/** Mesmo {nome} do robô: " Ana" antes de pontuação/espaço; some quando não há nome. */
+function fillName(template: string, rawName: string | null): string {
+  const word = (rawName ?? "").trim().split(/\s+/)[0] ?? "";
+  const name = /^[A-Za-zÀ-ÖØ-öø-ÿ]{2,20}$/.test(word) ? word.charAt(0).toUpperCase() + word.slice(1).toLowerCase() : "";
+  return template
+    .replace(/\{nome\}([!,.?])/g, (_m, p) => (name ? ` ${name}${p}` : p))
+    .replace(/\{nome\}/g, name ? ` ${name}` : "")
+    .replace(/^\s+/, "");
+}
+
+/**
+ * Aviso de pagamento confirmado na hora (antes esperava a rotina de 10 em 10 minutos).
+ * Pega o item da fila para si; se o WhatsApp estiver fora do ar ou o envio falhar, devolve para a
+ * fila e a rotina tenta de novo.
+ */
+async function sendStatusNow(statusId: string) {
+  const [it] = await sql`
+    update melhoraco.whatsapp_status_queue s set status = 'enviando'
+    from melhoraco.quotes q left join melhoraco.clients c on c.id = q.client_id
+    where s.id = ${statusId} and s.quote_id = q.id and s.status = 'fila' and s.event = 'paid'
+      and s.created_at > now() - interval '1 hour'
+    returning s.id, s.quote_id, c.name, c.phone`;
+  if (!it) return json({ ok: true, skipped: "não está na fila" });
+  const release = async (why: string) => {
+    await sql`update melhoraco.whatsapp_status_queue set status = 'fila', error = ${why} where id = ${it.id} and status = 'enviando'`;
+    return json({ ok: true, skipped: why });
+  };
+  const [cfg] = await sql`select status_notify_enabled, status_paid_text from melhoraco.whatsapp_automation where id = 1`;
+  if (!cfg?.status_notify_enabled || !String(cfg.status_paid_text ?? "").trim()) return release("aviso desligado");
+  if ((await secret("whatsapp_provider")) !== "evolution") return release("provider");
+  const [guard] = await sql`
+    select (select status from melhoraco.whatsapp_watchdog where id = 1) as watchdog,
+      exists (select 1 from melhoraco.whatsapp_webhook_events
+              where payload->>'event' = 'connection.update' and payload#>>'{data,state}' = 'close'
+                and payload#>>'{data,statusReason}' = '401' and created_at > now() - interval '60 minutes') as logged_out`;
+  if (guard?.logged_out || (guard?.watchdog && guard.watchdog !== "ok")) return release("conexão instável");
+  const to = waNumber(it.phone as string | null);
+  if (!to) {
+    await sql`update melhoraco.whatsapp_status_queue set status = 'pulada', error = 'sem WhatsApp' where id = ${it.id}`;
+    return json({ ok: true, skipped: "sem WhatsApp" });
+  }
+  const [base, apiKey, instance] = await Promise.all([secret("evolution_url"), secret("evolution_api_key"), secret("evolution_instance")]);
+  if (!base || !apiKey || !instance) return release("Evolution não configurada");
+  const text = fillName(String(cfg.status_paid_text), it.name as string | null);
+  try {
+    return await deliverStatus(it, to, text, base, apiKey, instance, release);
+  } catch (e) {
+    return release(String(e).slice(0, 200));
+  }
+}
+
+async function deliverStatus(
+  it: Record<string, unknown>, to: string, text: string, base: string, apiKey: string, instance: string,
+  release: (why: string) => Promise<Response>,
+) {
+  const res = await fetch(`${base.replace(/\/+$/, "")}/message/sendText/${encodeURIComponent(instance)}`, {
+    method: "POST",
+    headers: { apikey: apiKey, "Content-Type": "application/json" },
+    body: JSON.stringify({ number: to, text, delay: 1500 }),
+  });
+  const out = await res.json().catch(() => ({}));
+  if (!res.ok) return release(String(out?.response?.message?.[0] ?? out?.message ?? `Erro ${res.status}`).slice(0, 200));
+  const waId = out?.key?.id ?? null;
+  await sql`
+    insert into melhoraco.whatsapp_messages
+      (wa_message_id, direction, contact_phone, message_type, body, status, status_updated_at, sent_at, raw)
+    values (${waId}, 'out', ${to}, 'text', ${text}, 'sent', now(), now(),
+            ${sql.json({ response: out, provider: "evolution", automation: "status_paid", quote_id: String(it.quote_id), immediate: true })})
+    on conflict (wa_message_id) do update set raw = melhoraco.whatsapp_messages.raw || excluded.raw`;
+  await sql`update melhoraco.whatsapp_status_queue set status = 'enviada', sent_at = now(), error = null where id = ${String(it.id)}`;
+  return json({ ok: true, sent: true, to });
 }
