@@ -17,7 +17,7 @@ import {
   ClipboardList, Tag, Pencil, CreditCard, MapPin, 
   DollarSign, CheckCircle2, XCircle, Printer, ExternalLink,
   ChevronRight, Calendar as CalendarIcon, User, Phone, Package,
-  Zap, Check, ReceiptText
+  Zap, Check, ReceiptText, Send
 } from "lucide-react";
 import { formatCurrency, getQuoteTotal, formatWhatsApp, displayItems } from "@/lib/formatQuote";
 import { cn } from "@/lib/utils";
@@ -42,6 +42,7 @@ import { ptBR } from "date-fns/locale";
 import { format } from "date-fns";
 import { getBoletoPlan } from "@/lib/receivables";
 import { confirmAction } from "@/lib/confirmAction";
+import { sendQuoteWhatsApp } from "@/lib/sendQuoteWhatsApp";
 
 const containerVariants: any = {
   hidden: { opacity: 0 },
@@ -80,6 +81,7 @@ const QuoteViewPage = () => {
   const [checkingPayment, setCheckingPayment] = useState(false);
   const [lastCheck, setLastCheck] = useState<{ at: Date; result: "paid" | "pending" | "error"; message?: string; source?: string } | null>(null);
   const [creatingLink, setCreatingLink] = useState(false);
+  const [sendingWa, setSendingWa] = useState(false);
   const { user } = useAuth();
   const queryClient = useQueryClient();
 
@@ -433,6 +435,33 @@ const QuoteViewPage = () => {
           </div>
           
           <div className="flex flex-wrap gap-4">
+            {(quote as any).payment_status !== "paid" && quote.client?.phone && (
+              <Button
+                className="h-14 rounded-2xl gap-3 px-8 font-black bg-green-600 text-white hover:bg-green-500 shadow-xl transition-all"
+                disabled={sendingWa}
+                onClick={async () => {
+                  const already = !!(quote as any).manual_quote_sent_at;
+                  if (already && !(await confirmAction({
+                    title: "Reenviar o orçamento?",
+                    description: "Este orçamento já foi enviado no WhatsApp. Mandar de novo, com os valores atuais e o link?",
+                    confirmLabel: "Reenviar",
+                  }))) return;
+                  setSendingWa(true);
+                  try {
+                    await sendQuoteWhatsApp(quote.id, true);
+                    toast.success("Orçamento enviado no WhatsApp do cliente ✅");
+                    queryClient.invalidateQueries({ queryKey: ["quotes"] });
+                  } catch (e) {
+                    toast.error(`Não foi enviado: ${e instanceof Error ? e.message : "erro"}`);
+                  } finally {
+                    setSendingWa(false);
+                  }
+                }}
+              >
+                {sendingWa ? <Loader2 className="w-5 h-5 animate-spin" /> : <Send className="w-5 h-5" />}
+                {(quote as any).manual_quote_sent_at ? "Reenviar no WhatsApp" : "Enviar orçamento no WhatsApp"}
+              </Button>
+            )}
             <Button 
               variant="outline" 
               className="h-14 rounded-2xl gap-3 px-8 font-black bg-white premium-border hover:shadow-premium-hover transition-all text-slate-700 hover:text-blue-600 group"
