@@ -23,3 +23,14 @@ describe("fechamento do roteiro", () => {
     expect(brlShort(92.333)).toBe("R$92,33");
   });
 });
+
+import { balanceLinkMessage as _balance } from "./whatsappClosing";
+describe("mensagem do restante", () => {
+  it("agradece o que entrou e cobra só o que falta, com parcelas", () => {
+    const m = _balance(100, 210, "https://x/pagar/abc");
+    expect(m).toContain("Recebemos R$100");
+    expect(m).toContain("Falta *R$210*");
+    expect(m).toContain("3x de R$70");
+    expect(m).toContain("https://x/pagar/abc");
+  });
+});

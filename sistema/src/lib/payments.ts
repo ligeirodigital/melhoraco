@@ -47,7 +47,10 @@ export async function createPaymentLink(params: CreatePaymentParams) {
     return {
       provider: "infinitypay",
       quote_id: quoteId,
-      amount,
+      // Com pagamento parcial, a função cobra só o restante: o valor certo é o que ela devolve.
+      amount: data.amount != null ? Number(data.amount) : amount,
+      kind: (data.kind ?? "total") as "total" | "sinal" | "saldo",
+      received: data.received != null ? Number(data.received) : 0,
       status: "pending",
       payment_link: data.url,
       checkout_url: data.checkout_url,

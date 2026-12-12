@@ -57,8 +57,11 @@ async function verifyWithInfinityPay(params: {
   }
 }
 
-/** Sinal pago pelo link de 50%: confere com o link, consulta a InfinitePay e lança em quote_payments. */
-async function handleDeposit(supabase: any, p: {
+/**
+ * Sinal (link de 50%, …-S) ou restante (…-R<centavos já pagos>) pago pelo link: confere com o link,
+ * consulta a InfinitePay e lança em quote_payments. O restante que completa o total quita o pedido.
+ */
+async function handleDeposit(supabase: any, kind: "sinal" | "saldo", p: {
   orderNsu: string; amountReais: number | null; paidAmountReais: number | null; invoiceSlug: string | null;
   transactionNsu: string | null; captureMethod: string | null; receiptUrl: string | null; payload: any;
 }) {
@@ -96,10 +99,31 @@ async function handleDeposit(supabase: any, p: {
     metadata: { ...(tx.metadata || {}), receipt_url: p.receiptUrl, raw: p.payload },
   }).eq("id", tx.id);
   const { data: quote } = await supabase.from("quotes").select("id, user_id").eq("id", tx.quote_id).maybeSingle();
+  const how = p.captureMethod === "pix" ? "Pix" : p.captureMethod === "credit_card" ? "Cartão" : (p.captureMethod ?? "pagamento");
   await supabase.from("quote_payments").insert({
-    quote_id: tx.quote_id, user_id: quote?.user_id ?? tx.user_id, kind: "sinal", amount: Number(tx.amount),
-    paid_at: nowIso, method: "sinal_entrega", note: `Sinal pelo link InfinitePay (${p.captureMethod ?? "pagamento"})`,
+    quote_id: tx.quote_id, user_id: quote?.user_id ?? tx.user_id, kind, amount: Number(tx.amount),
+    paid_at: nowIso,
+    method: kind === "sinal" ? "sinal_entrega" : how,
+    note: kind === "sinal" ? `Sinal pelo link InfinitePay (${p.captureMethod ?? "pagamento"})` : `Restante pelo link InfinitePay (${how})`,
   });
+  if (kind === "saldo") {
+    const [{ data: total }, { data: received }] = await Promise.all([
+      supabase.rpc("quote_total", { p_quote: tx.quote_id }),
+      supabase.rpc("quote_received", { p_quote: tx.quote_id }),
+    ]);
+    const quitado = Number(received) + 0.009 >= Number(total);
+    await supabase.from("quotes").update({
+      status: "aprovado", updated_at: nowIso,
+      ...(quitado ? {
+        payment_status: "paid", payment_amount: Number(total), payment_date: nowIso, payment_method: "infinitypay",
+        payment_checked_at: nowIso,
+        ...(p.transactionNsu ? { payment_transaction_nsu: p.transactionNsu } : {}),
+        ...(p.receiptUrl ? { payment_receipt_url: p.receiptUrl } : {}),
+      } : {}),
+    } as any).eq("id", tx.quote_id);
+    await logPaymentEvent(supabase, tx.quote_id, quitado ? "payment_confirmed" : "balance_partial", "webhook", { amount: tx.amount, transactionNsu: p.transactionNsu, kind });
+    return jsonResponse({ ok: true, status: quitado ? "paid" : "balance_partial" });
+  }
   const { data: stage } = await supabase.from("pipeline_stages").select("id").eq("name", "Vai pagar na entrega").maybeSingle();
   await supabase.from("quotes")
     .update({ status: "aprovado", updated_at: nowIso, ...(stage?.id ? { pipeline_stage_id: stage.id } : {}) } as any)
@@ -236,7 +260,14 @@ serve(async (req) => {
 
     // Sinal de 50% (order_nsu terminado em -S): registra como pagamento parcial, não como pago.
     if (orderNsu.endsWith("-S")) {
-      return await handleDeposit(supabase, {
+      return await handleDeposit(supabase, "sinal", {
+        orderNsu, amountReais, paidAmountReais, invoiceSlug, transactionNsu, captureMethod, receiptUrl, payload,
+      });
+    }
+
+    // Restante depois de um pagamento parcial (order_nsu terminado em -R<centavos>): lança o saldo.
+    if (/-R\d+$/.test(orderNsu)) {
+      return await handleDeposit(supabase, "saldo", {
         orderNsu, amountReais, paidAmountReais, invoiceSlug, transactionNsu, captureMethod, receiptUrl, payload,
       });
     }

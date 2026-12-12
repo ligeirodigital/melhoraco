@@ -584,6 +584,12 @@ export function pixLinkClosingMessage(total: number, link: string): string {
   return `Fechado! 🙌\nTotal: *${brlShort(total)}* no Pix.\nPague por aqui, o Pix sai na hora e a confirmação chega automática: ${link}\n\nEnquanto isso, me passa o endereço completo com ponto de referência?`;
 }
 
+/** Restante depois de um pagamento parcial: agradece o que entrou e manda o link só do que falta. */
+export function balanceLinkMessage(received: number, remaining: number, link: string): string {
+  const parcela = remaining / 3;
+  return `Recebemos ${brlShort(received)}, obrigado! 🙌\nFalta *${brlShort(remaining)}*: no cartão em até 3x de ${brlShort(parcela)} sem juros, ou no Pix.\nLink de pagamento: ${link}`;
+}
+
 /** Fechamento por cartão com o link de pagamento (seção 3 do roteiro /interno). */
 export function cardClosingMessage(total: number, link: string): string {
   return `Fechado! 🙌\nTotal: *${brlShort(total)}*, em até 3x de ${brlShort(total / 3)} sem juros.\nLink de pagamento: ${link}\n\nEnquanto isso, me passa o endereço completo com ponto de referência?`;

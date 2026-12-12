@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Trash2, Plus } from "lucide-react";
+import { Copy, CreditCard, Loader2, MessageCircle, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -10,13 +10,34 @@ import { computeQuoteTotals } from "@/lib/quoteCalculations";
 import type { FullQuote } from "@/lib/cloudStore";
 import {
   createQuotePayment, deleteQuotePayment, fetchQuotePayments, PAYMENT_KIND_LABEL, quotePaymentsKey,
-  onlinePaid, summarizePayments, type OnlinePayInfo, type PaymentKind,
+  onlinePaid, REMAINING_METHOD_LABEL, summarizePayments, type OnlinePayInfo, type PaymentKind,
 } from "@/lib/quotePayments";
 import { Skeleton } from "@/components/ui/skeleton";
+import { functionUrl, supabase, SUPABASE_PUBLISHABLE_KEY } from "@/integrations/supabase/client";
+import { useAuth } from "@/hooks/useAuth";
+import { createPaymentLink } from "@/lib/payments";
+import { balanceLinkMessage } from "@/lib/whatsappClosing";
 
 const todayIso = () => new Date(Date.now() - 3 * 3600 * 1000).toISOString().slice(0, 10);
 const fmtDay = (iso: string) => new Date(iso).toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric", timeZone: "America/Fortaleza" });
 const METHODS = ["Pix", "Cartão", "Boleto", "Dinheiro", "Transferência"];
+/** Opções para o restante, na ordem em que aparecem. */
+const REMAINING_OPTIONS = ["link", "pix", "entrega", "retirada", "maquininha"] as const;
+const REMAINING_OPTION_TEXT: Record<string, string> = {
+  link: "Link de pagamento (cartão parcelado ou Pix) — mando agora",
+  pix: "Pix depois",
+  entrega: "Na entrega",
+  retirada: "Na retirada",
+  maquininha: "Cartão na maquininha",
+};
+const parseMoney = (v: string) => Number(v.replace(/\./g, "").replace(",", "."));
+
+/** Telefone do cadastro → número do WhatsApp (55 + DDD + número). */
+function waNumber(raw: string | null | undefined): string | null {
+  let d = String(raw ?? "").replace(/\D/g, "").replace(/^0+/, "");
+  if (d.length === 10 || d.length === 11) d = `55${d}`;
+  return d.length >= 12 && d.length <= 13 ? d : null;
+}
 
 /** Pagamentos recebidos do pedido: lista, registro de novo valor e remoção (somente o dono). */
 export function PaymentsCard({ quote }: { quote: FullQuote }) {
@@ -37,15 +58,84 @@ export function PaymentsCard({ quote }: { quote: FullQuote }) {
   const [date, setDate] = useState(todayIso());
   const [kind, setKind] = useState<PaymentKind>("parcial");
   const [method, setMethod] = useState("");
+  const { user } = useAuth();
+  const savedRemaining = (quote as unknown as { remaining_method?: string | null }).remaining_method ?? null;
+  const [remainingMethod, setRemainingMethod] = useState<string>("");
+  const [link, setLink] = useState<{ url: string; amount: number; received: number } | null>(null);
+  const [linkBusy, setLinkBusy] = useState(false);
+  const [sending, setSending] = useState(false);
+  const typed = parseMoney(amount);
+  const leavesRemaining = Number.isFinite(typed) && typed > 0 && typed < summary.remaining - 0.009;
 
   const refresh = () => {
     queryClient.invalidateQueries({ queryKey: quotePaymentsKey(quote.id) });
     queryClient.invalidateQueries({ queryKey: ["investor-sales"] });
     queryClient.invalidateQueries({ queryKey: ["quote-payments-all"] });
+    queryClient.invalidateQueries({ queryKey: ["quote", quote.id] });
+    queryClient.invalidateQueries({ queryKey: ["whatsapp-client-quotes"] });
+  };
+
+  /** Gera o link só do que falta (a função calcula o restante pelo que já foi registrado). */
+  const makeBalanceLink = async () => {
+    if (!user) return;
+    setLinkBusy(true);
+    try {
+      const created = await createPaymentLink({ quoteId: quote.id, userId: user.id, amount: summary.remaining, provider: "infinitypay", clientName: quote.client?.name || "Cliente" });
+      const url = ("short_url" in created && created.short_url) || created.payment_link;
+      if (!url) throw new Error("Link não retornado");
+      const received = ("received" in created && created.received) || summary.received;
+      setLink({ url, amount: created.amount, received });
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Não foi possível gerar o link.");
+    } finally {
+      setLinkBusy(false);
+    }
+  };
+
+  const linkMessage = link ? balanceLinkMessage(link.received, link.amount, link.url) : "";
+  const phone = waNumber(quote.client?.phone);
+
+  /** Manda pelo WhatsApp da loja (fica na conversa do sistema); sem conversa aberta, abre o WhatsApp do aparelho. */
+  const sendLink = async () => {
+    if (!link) return;
+    setSending(true);
+    try {
+      if (!phone) throw new Error("Cliente sem WhatsApp no cadastro");
+      const { data } = await supabase.auth.getSession();
+      const token = data.session?.access_token;
+      const res = await fetch(functionUrl("whatsapp-send"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json", apikey: SUPABASE_PUBLISHABLE_KEY, Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ to: phone, text: linkMessage }),
+      });
+      const out = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(out?.error || `Erro ${res.status}`);
+      toast.success("Link do restante enviado no WhatsApp ✅");
+      setLink(null);
+    } catch (e) {
+      if (phone) {
+        window.open(`https://wa.me/${phone}?text=${encodeURIComponent(linkMessage)}`, "_blank", "noopener");
+        toast.message("Abri o WhatsApp com a mensagem pronta — é só enviar.");
+        setLink(null);
+      } else {
+        toast.error(e instanceof Error ? e.message : "Não foi possível enviar.");
+      }
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const copyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(linkMessage);
+      toast.success("Mensagem com o link copiada");
+    } catch {
+      toast.error("Não foi possível copiar");
+    }
   };
 
   const submit = async () => {
-    const value = Number(amount.replace(/\./g, "").replace(",", "."));
+    const value = parseMoney(amount);
     if (!Number.isFinite(value) || value <= 0) {
       toast.error("Informe um valor maior que zero.");
       return;
@@ -59,11 +149,18 @@ export function PaymentsCard({ quote }: { quote: FullQuote }) {
         paidAt: new Date(`${date}T12:00:00-03:00`).toISOString(),
         method: method || null,
       });
+      const choice = leavesRemaining ? remainingMethod : "";
+      if (choice) {
+        const { error } = await supabase.from("quotes").update({ remaining_method: choice } as never).eq("id", quote.id);
+        if (error) throw new Error(error.message);
+      }
       toast.success("Pagamento registrado.");
       setOpen(false);
       setAmount("");
       setMethod("");
+      setRemainingMethod("");
       refresh();
+      if (choice === "link") await makeBalanceLink();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Não foi possível registrar o pagamento.");
     } finally {
@@ -95,6 +192,18 @@ export function PaymentsCard({ quote }: { quote: FullQuote }) {
           <div><p className="text-[10px] font-black uppercase text-muted-foreground">Recebido</p><p className="font-black tabular-nums text-emerald-600">{formatCurrency(summary.received)}</p></div>
           <div><p className="text-[10px] font-black uppercase text-muted-foreground">Falta</p><p className="font-black tabular-nums">{formatCurrency(summary.remaining)}</p></div>
         </div>
+
+        {summary.received > 0 && summary.remaining > 0 && (
+          <div className="rounded-2xl bg-amber-50 border border-amber-200 p-3 flex flex-wrap items-center justify-between gap-2">
+            <p className="text-sm text-amber-900">
+              Restante <span className="font-black">{formatCurrency(summary.remaining)}</span>
+              {savedRemaining ? <> · {REMAINING_METHOD_LABEL[savedRemaining] ?? savedRemaining}</> : null}
+            </p>
+            <Button size="sm" className="rounded-xl font-black gap-1" onClick={makeBalanceLink} disabled={linkBusy}>
+              {linkBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <CreditCard className="w-4 h-4" />} Link do restante
+            </Button>
+          </div>
+        )}
 
         {paymentsQuery.isLoading ? (
           <div className="space-y-2" role="status" aria-label="Carregando pagamentos"><Skeleton className="h-12 rounded-xl" /></div>
@@ -147,6 +256,17 @@ export function PaymentsCard({ quote }: { quote: FullQuote }) {
               <label htmlFor="pay-date" className="text-xs font-black uppercase text-muted-foreground">Data</label>
               <input id="pay-date" type="date" value={date} onChange={(e) => setDate(e.target.value)} className="w-full h-11 rounded-xl border border-slate-200 px-3" />
             </div>
+            {leavesRemaining && (
+              <div className="space-y-1 rounded-xl bg-amber-50 border border-amber-200 p-3">
+                <label htmlFor="pay-remaining" className="text-xs font-black uppercase text-amber-900">
+                  Restante de {formatCurrency(summary.remaining - typed)}: como vai pagar?
+                </label>
+                <select id="pay-remaining" value={remainingMethod} onChange={(e) => setRemainingMethod(e.target.value)} className="w-full h-11 rounded-xl border border-amber-200 bg-white px-3">
+                  <option value="">Ainda não sei</option>
+                  {REMAINING_OPTIONS.map((o) => <option key={o} value={o}>{REMAINING_OPTION_TEXT[o]}</option>)}
+                </select>
+              </div>
+            )}
             <div className="space-y-1">
               <label htmlFor="pay-method" className="text-xs font-black uppercase text-muted-foreground">Forma (opcional)</label>
               <select id="pay-method" value={method} onChange={(e) => setMethod(e.target.value)} className="w-full h-11 rounded-xl border border-slate-200 px-3">
@@ -158,6 +278,20 @@ export function PaymentsCard({ quote }: { quote: FullQuote }) {
           <DialogFooter>
             <Button variant="outline" onClick={() => setOpen(false)}>Cancelar</Button>
             <Button disabled={saving} onClick={submit}>{saving ? "Salvando…" : "Registrar"}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!link} onOpenChange={(o) => !o && setLink(null)}>
+        <DialogContent>
+          <DialogHeader><DialogTitle>Link do restante · {link ? formatCurrency(link.amount) : ""}</DialogTitle></DialogHeader>
+          <p className="text-sm text-muted-foreground">O cliente paga só o que falta, no cartão (até 3x) ou no Pix. Quando pagar, o pedido fica quitado sozinho.</p>
+          <pre className="whitespace-pre-wrap rounded-xl bg-slate-50 border border-slate-200 p-3 text-sm font-sans">{linkMessage}</pre>
+          <DialogFooter className="gap-2 sm:gap-2">
+            <Button variant="outline" onClick={copyLink} className="gap-1"><Copy className="w-4 h-4" /> Copiar</Button>
+            <Button onClick={sendLink} disabled={sending} className="gap-1">
+              {sending ? <Loader2 className="w-4 h-4 animate-spin" /> : <MessageCircle className="w-4 h-4" />} Enviar no WhatsApp
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

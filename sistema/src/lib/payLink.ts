@@ -7,8 +7,10 @@ export interface PayLink {
   amount: number | null;
   items: { name: string; quantity: number }[];
   checkout_url: string | null;
-  /** "sinal" quando o link é dos 50% de entrada; o resto é pago na entrega. */
-  kind?: "total" | "sinal" | null;
+  /** "sinal" quando o link é dos 50% de entrada; "saldo" quando já entrou uma parte e o link é só do restante. */
+  kind?: "total" | "sinal" | "saldo" | null;
+  /** Quanto já foi pago (pagamentos lançados no pedido). */
+  received?: number | null;
 }
 
 /** "Números de inox 15 cm (7)" ×4 → "Números de inox 15 cm: 7, 0, 6, 3". */

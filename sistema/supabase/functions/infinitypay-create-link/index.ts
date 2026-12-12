@@ -196,7 +196,15 @@ serve(async (req) => {
     const { data: dbTotal, error: totalErr } = await supabase.rpc("quote_total", { p_quote: quoteId });
     if (totalErr) return jsonResponse({ error: "Não foi possível calcular o total", details: totalErr.message }, 500);
     const fullAmount = Math.round(Math.max(0, Number(dbTotal) || 0) * 100) / 100;
-    const amount = isDeposit ? Math.round(fullAmount * 50) / 100 : fullAmount;
+    // Já entrou parte (sinal, Pix, parcial)? O link cobra só o restante ("saldo").
+    const { data: dbReceived } = await supabase.rpc("quote_received", { p_quote: quoteId });
+    const received = isDeposit ? 0 : Math.round(Math.max(0, Number(dbReceived) || 0) * 100) / 100;
+    const isBalance = !isDeposit && received > 0;
+    if (isBalance && received >= fullAmount) return jsonResponse({ error: "Este pedido já está quitado" }, 409);
+    const kind: "sinal" | "saldo" | "total" = isDeposit ? "sinal" : isBalance ? "saldo" : "total";
+    const amount = isDeposit
+      ? Math.round(fullAmount * 50) / 100
+      : Math.round((fullAmount - received) * 100) / 100;
 
     if (amount <= 0) return jsonResponse({ error: "Valor total inválido" }, 400);
 
@@ -207,12 +215,13 @@ serve(async (req) => {
       await supabase.from("quotes").update({ order_nsu: orderNsu }).eq("id", quote.id);
     }
 
-    // Sinal usa um identificador próprio (…-S) para o aviso de pagamento não confundir com o total.
-    const linkNsu = isDeposit ? `${orderNsu}-S` : orderNsu;
+    // Sinal (…-S) e restante (…-R<valor já pago>) têm identificador próprio: o aviso de pagamento
+    // não se confunde com o total, e cada restante novo (depois de outro pagamento) é um link novo.
+    const linkNsu = isDeposit ? `${orderNsu}-S` : isBalance ? `${orderNsu}-R${Math.round(received * 100)}` : orderNsu;
 
     const client = (quote as any).clients || {};
     const clientName = client.name || "Cliente";
-    const description = (isDeposit ? "Sinal 50% - " : "") + (
+    const description = (isDeposit ? "Sinal 50% - " : isBalance ? "Restante - " : "") + (
       quote.quote_items?.[0]?.products?.name
         ? `${quote.quote_items[0].products.name}${(quote.quote_items?.length || 0) > 1 ? " e outros" : ""}`
         : `Orçamento ${orderNsu}`
@@ -343,11 +352,11 @@ serve(async (req) => {
       status: "pending",
       payment_link: checkoutUrl,
       checkout_url: checkoutUrl,
-      metadata: { handle: cleanHandle, mode: "api_links", response: apiBody, kind: isDeposit ? "sinal" : "total" },
+      metadata: { handle: cleanHandle, mode: "api_links", response: apiBody, kind, received },
     });
 
-    // O link de sinal não mexe no valor esperado do pagamento total.
-    if (!isDeposit) {
+    // Os links de sinal e de restante não mexem no valor esperado do pagamento total.
+    if (kind === "total") {
       await supabase
         .from("quotes")
         .update({
@@ -361,7 +370,7 @@ serve(async (req) => {
 
     await logPaymentEvent(supabase, quoteId, "checkout_created", "create_link", {
       amount,
-      kind: isDeposit ? "sinal" : "total",
+      kind,
       orderNsu: linkNsu,
       invoiceSlug,
       url: checkoutUrl,
@@ -378,6 +387,9 @@ serve(async (req) => {
       short_url: shortUrl,
       order_nsu: orderNsu,
       invoice_slug: invoiceSlug,
+      amount,
+      kind,
+      received,
     });
 
   } catch (e) {

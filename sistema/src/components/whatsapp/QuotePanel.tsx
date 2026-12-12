@@ -10,10 +10,11 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import { updateQuoteStatus } from "@/lib/cloudStore";
 import { createPaymentLink } from "@/lib/payments";
+import { REMAINING_METHOD_LABEL } from "@/lib/quotePayments";
 import { calcQuoteTotal, resolveItemName } from "@/lib/quoteCalculations";
 import { reportError, toErrorMessage } from "@/lib/reportError";
 import { formatWaPhone } from "@/lib/whatsappInbox";
-import { brlShort as brl, cardClosingMessage, pixLinkClosingMessage } from "@/lib/whatsappClosing";
+import { balanceLinkMessage, brlShort as brl, cardClosingMessage, pixLinkClosingMessage } from "@/lib/whatsappClosing";
 import { cn } from "@/lib/utils";
 
 
@@ -30,7 +31,10 @@ interface PanelQuote {
   down_payment: number | null;
   remaining_balance: number | null;
   quote_items: { product_name: string | null; quantity: number | null; unit_price: number | null }[];
+  quote_payments?: { amount: number | null }[];
+  remaining_method?: string | null;
 }
+
 
 const STATUS_LABEL: Record<string, string> = { pendente: "Orçamento", aprovado: "Aprovado", recusado: "Recusado" };
 
@@ -60,7 +64,7 @@ export function QuotePanel({
     queryFn: async () => {
       const { data, error } = await supabase
         .from("quotes")
-        .select("id, status, payment_status, created_at, delivery_fee, installation_fee, free_shipping, discount_type, discount_amount, down_payment, remaining_balance, quote_items(product_name, quantity, unit_price)")
+        .select("id, status, payment_status, created_at, delivery_fee, installation_fee, free_shipping, discount_type, discount_amount, down_payment, remaining_balance, remaining_method, quote_items(product_name, quantity, unit_price), quote_payments(amount)")
         .eq("client_id", clientId!)
         .order("created_at", { ascending: false })
         .limit(5);
@@ -85,7 +89,10 @@ export function QuotePanel({
   const open = quotes.data.find((q) => q.status === "pendente" || (q.status === "aprovado" && q.payment_status !== "paid"));
   const q = open ?? quotes.data[0];
   const total = calcQuoteTotal({ ...q, items: q.quote_items });
-  const paid = q.payment_status === "paid";
+  const received = Math.round((q.quote_payments ?? []).reduce((s, p) => s + Number(p.amount || 0), 0) * 100) / 100;
+  const remaining = Math.max(0, Math.round((total - received) * 100) / 100);
+  const paid = q.payment_status === "paid" || (total > 0 && received > 0 && remaining <= 0);
+  const partial = !paid && received > 0;
   const pending = q.status === "pendente";
   const hasItems = q.quote_items.length > 0 && total > 0;
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["whatsapp-client-quotes", clientId] });
@@ -110,10 +117,12 @@ export function QuotePanel({
     try {
       // Pix sempre pelo link da InfinityPay: taxa zero e o pedido vira "Pago" sozinho (sem chave do celular).
       if (!user) return;
-      const created = await createPaymentLink({ quoteId: q.id, userId: user.id, amount: total, provider: "infinitypay", clientName });
+      const created = await createPaymentLink({ quoteId: q.id, userId: user.id, amount: remaining || total, provider: "infinitypay", clientName });
       const link = ("short_url" in created && created.short_url) || created.payment_link || null;
       if (!link) throw new Error("Não foi possível gerar o link de pagamento");
-      await onSend(pixLinkClosingMessage(total, link));
+      const kind = "kind" in created ? created.kind : "total";
+      await onSend(kind === "saldo" ? balanceLinkMessage(("received" in created && created.received) || received, created.amount, link) : pixLinkClosingMessage(created.amount, link));
+      await refresh();
     } catch (e) {
       toast.error(toErrorMessage(e, "Não foi possível enviar"));
     } finally {
@@ -125,8 +134,11 @@ export function QuotePanel({
     if (!user) return;
     setBusy("card");
     try {
-      const link = await createPaymentLink({ quoteId: q.id, userId: user.id, amount: total, provider: "infinitypay", clientName });
-      await onSend(cardClosingMessage(total, ("short_url" in link && link.short_url) || link.payment_link));
+      const created = await createPaymentLink({ quoteId: q.id, userId: user.id, amount: remaining || total, provider: "infinitypay", clientName });
+      const link = ("short_url" in created && created.short_url) || created.payment_link;
+      const kind = "kind" in created ? created.kind : "total";
+      await onSend(kind === "saldo" ? balanceLinkMessage(("received" in created && created.received) || received, created.amount, link) : cardClosingMessage(created.amount, link));
+      await refresh();
     } catch (e) {
       toast.error(toErrorMessage(e, "Não foi possível gerar o link de pagamento"));
     } finally {
@@ -145,9 +157,12 @@ export function QuotePanel({
               "text-[11px] font-bold rounded-full px-2 py-0.5",
               paid ? "bg-emerald-100 text-emerald-800" : q.status === "aprovado" ? "bg-amber-100 text-amber-800" : q.status === "recusado" ? "bg-slate-200 text-slate-600" : "bg-sky-100 text-sky-800",
             )}>
-              {paid ? "Pago" : q.status === "aprovado" ? "Aprovado · falta pagar" : STATUS_LABEL[q.status ?? ""] ?? q.status}
+              {paid ? "Pago" : partial ? `Pago ${brl(received)} · falta ${brl(remaining)}` : q.status === "aprovado" ? "Aprovado · falta pagar" : STATUS_LABEL[q.status ?? ""] ?? q.status}
             </span>
           </div>
+          {partial && q.remaining_method && (
+            <div className="text-xs font-bold text-amber-800">Restante combinado: {REMAINING_METHOD_LABEL[q.remaining_method] ?? q.remaining_method}</div>
+          )}
           <div className="text-xs text-muted-foreground truncate">
             {q.quote_items.length
               ? q.quote_items.map((i) => `${i.quantity ?? 1}× ${resolveItemName(i)}`).join(" · ")
@@ -172,11 +187,11 @@ export function QuotePanel({
               {confirmApprove ? "Confirmar aprovação" : "Aprovar pedido"}
             </Button>
           )}
-          <Button size="sm" variant="outline" onClick={sendPix} disabled={!canSend || busy !== null} title="Manda o fechamento por Pix do roteiro com o total">
-            {busy === "pix" ? <Loader2 className="w-4 h-4 animate-spin" /> : <QrCode className="w-4 h-4 mr-1" />} Mandar Pix
+          <Button size="sm" variant="outline" onClick={sendPix} disabled={!canSend || busy !== null} title={partial ? "Manda o link do restante (Pix)" : "Manda o fechamento por Pix do roteiro com o total"}>
+            {busy === "pix" ? <Loader2 className="w-4 h-4 animate-spin" /> : <QrCode className="w-4 h-4 mr-1" />} {partial ? "Pix do restante" : "Mandar Pix"}
           </Button>
-          <Button size="sm" variant="outline" onClick={sendCard} disabled={!canSend || busy !== null} title="Gera o link da InfinityPay e manda o fechamento por cartão">
-            {busy === "card" ? <Loader2 className="w-4 h-4 animate-spin" /> : <CreditCard className="w-4 h-4 mr-1" />} Link do cartão
+          <Button size="sm" variant="outline" onClick={sendCard} disabled={!canSend || busy !== null} title={partial ? "Gera o link só do que falta e manda na conversa" : "Gera o link da InfinityPay e manda o fechamento por cartão"}>
+            {busy === "card" ? <Loader2 className="w-4 h-4 animate-spin" /> : <CreditCard className="w-4 h-4 mr-1" />} {partial ? `Link do restante (${brl(remaining)})` : "Link do cartão"}
           </Button>
         </div>
       )}

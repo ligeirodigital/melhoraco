@@ -15,6 +15,15 @@ export interface QuotePayment {
   created_at: string;
 }
 
+/** Como o cliente vai pagar o restante (escolhido ao registrar um pagamento parcial). */
+export const REMAINING_METHOD_LABEL: Record<string, string> = {
+  link: "link (cartão ou Pix)",
+  pix: "Pix",
+  entrega: "na entrega",
+  retirada: "na retirada",
+  maquininha: "maquininha",
+};
+
 export const PAYMENT_KIND_LABEL: Record<PaymentKind, string> = {
   sinal: "Sinal",
   parcial: "Pagamento parcial",
