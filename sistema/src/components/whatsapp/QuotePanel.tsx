@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "react-router-dom";
-import { CheckCircle2, CreditCard, ExternalLink, FileText, Loader2, Plus, QrCode } from "lucide-react";
+import { CheckCircle2, CreditCard, ExternalLink, FileText, Loader2, Plus, QrCode, XCircle } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { supabase } from "@/integrations/supabase/client";
@@ -55,8 +55,9 @@ export function QuotePanel({
   const { user } = useAuth();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const [busy, setBusy] = useState<"approve" | "pix" | "card" | null>(null);
+  const [busy, setBusy] = useState<"approve" | "pix" | "card" | "lost" | null>(null);
   const [confirmApprove, setConfirmApprove] = useState(false);
+  const [confirmLost, setConfirmLost] = useState(false);
 
   const quotes = useQuery({
     queryKey: ["whatsapp-client-quotes", clientId],
@@ -109,6 +110,27 @@ export function QuotePanel({
     } finally {
       setBusy(null);
       setConfirmApprove(false);
+    }
+  };
+
+  /** Cliente disse que não vai querer: card vai para "Perdido", o robô para e a despedida convida a digitar QUERO. */
+  const markLost = async () => {
+    if (!confirmLost) return setConfirmLost(true);
+    setBusy("lost");
+    try {
+      const { data, error } = await supabase.rpc("mark_quote_lost" as never, { p_quote: q.id, p_phone: phone } as never);
+      if (error) throw error;
+      const text = typeof data === "string" ? data : "";
+      if (text && canSend) await onSend(text);
+      toast.success("Movido para Perdido. Se o cliente digitar QUERO, o atendimento recomeça do início.");
+      await refresh();
+      queryClient.invalidateQueries({ queryKey: ["whatsapp-lead", phone] });
+      queryClient.invalidateQueries({ queryKey: ["whatsapp-leads-filter"] });
+    } catch (e) {
+      toast.error(toErrorMessage(e, "Não foi possível marcar como perdido"));
+    } finally {
+      setBusy(null);
+      setConfirmLost(false);
     }
   };
 
@@ -193,6 +215,18 @@ export function QuotePanel({
           <Button size="sm" variant="outline" onClick={sendCard} disabled={!canSend || busy !== null} title={partial ? "Gera o link só do que falta e manda na conversa" : "Gera o link da InfinityPay e manda o fechamento por cartão"}>
             {busy === "card" ? <Loader2 className="w-4 h-4 animate-spin" /> : <CreditCard className="w-4 h-4 mr-1" />} {partial ? `Link do restante (${brl(remaining)})` : "Link do cartão"}
           </Button>
+          {!partial && (
+            <Button
+              size="sm"
+              variant={confirmLost ? "destructive" : "outline"}
+              onClick={markLost}
+              disabled={busy !== null}
+              title="Move para Perdido no CRM, para o robô e manda a despedida (QUERO recomeça)"
+            >
+              {busy === "lost" ? <Loader2 className="w-4 h-4 animate-spin" /> : <XCircle className="w-4 h-4 mr-1" />}
+              {confirmLost ? "Confirmar: não vai querer" : "Não vai querer"}
+            </Button>
+          )}
         </div>
       )}
     </div>

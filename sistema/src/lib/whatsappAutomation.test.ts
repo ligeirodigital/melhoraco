@@ -343,3 +343,13 @@ describe("quero fechar", () => {
     expect(_withLink("Feche: {link}", "L")).toBe("Feche: L");
   });
 });
+
+import { isRestartRequest as _restart } from "../../supabase/functions/_shared/whatsappAutomation";
+describe("QUERO depois de dizer que não ia querer", () => {
+  it("recomeça com quero, Quero!, sim quero, eu quero", () => {
+    for (const t of ["QUERO", "Quero!", "quero", "sim quero", "Eu quero", "oi, quero", "quero sim"]) expect(_restart(t)).toBe(true);
+  });
+  it("não recomeça com outras mensagens", () => {
+    for (const t of ["não quero", "obrigado", "quanto custa o número que eu quero colocar na minha casa nova amanhã?", ""]) expect(_restart(t)).toBe(false);
+  });
+});
