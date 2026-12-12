@@ -79,9 +79,12 @@ export default function PayLinkPage() {
             </div>
             {data.amount != null && (
               <div className="rounded-2xl bg-slate-50 border px-4 py-3 flex items-baseline justify-between">
-                <span className="text-sm text-muted-foreground">{data.kind === "sinal" ? "Sinal (50%)" : "Total"}</span>
+                <span className="text-sm text-muted-foreground">{data.kind === "sinal" ? "Sinal (50%)" : data.kind === "saldo" ? "Falta pagar" : "Total"}</span>
                 <span className="text-2xl font-black tabular-nums">{brl(Number(data.amount))}</span>
               </div>
+            )}
+            {data.kind === "saldo" && Number(data.received) > 0 && (
+              <p className="text-xs text-muted-foreground text-center -mt-2">Você já pagou {brl(Number(data.received))}. Este link é só do restante.</p>
             )}
             {data.kind === "sinal" && (
               <p className="text-xs text-muted-foreground text-center -mt-2">O restante você paga na entrega.</p>
