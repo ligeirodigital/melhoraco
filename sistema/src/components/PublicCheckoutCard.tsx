@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { deliveryArea } from "@/lib/deliveryArea";
 import { CheckCircle2, CreditCard, Loader2, MapPin, PenTool, Store, Truck, Wrench } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -15,6 +16,10 @@ export const INSTALLATION_FEE = 100;
 /** Entrega em Fortaleza com pagamento na entrega (o servidor aplica os mesmos valores). */
 export const DELIVERY_FEE_PIX = 30;
 export const DELIVERY_FEE_OTHER = 50;
+/** Região metropolitana (somente Caucaia, Maracanaú e Eusébio): pagando no pedido / na entrega. */
+export const METRO_FEE_NOW = 10;
+export const METRO_FEE_LATER = 50;
+
 
 type Payment = "agora" | "entrega_pix" | "entrega_outro";
 
@@ -25,6 +30,7 @@ type CheckoutQuote = {
   delivery_type?: string | null;
   installation_fee?: number | null;
   installation_required?: boolean | null;
+  delivery_fee?: number | null;
   quote_items?: { product_name?: string | null }[] | null;
 };
 
@@ -65,8 +71,10 @@ export function PublicCheckoutCard({ quote, total, onUpdated, onPayNow, onPayOnD
   const installationEditable = installationFee === 0 || installationFee === INSTALLATION_FEE;
   const only15 = (quote.quote_items ?? []).every(i => sizeLabel(i.product_name) === "15 cm");
   const [later, setLater] = useState(false);
-  // Pagar na entrega só em Fortaleza (a taxa é da entrega local); retirada pode pagar na hora.
-  const local = /fortaleza/i.test(editing || !hasAddress ? addr.city : quote.delivery_address ?? "");
+  // Pagar na entrega só na entrega local (Fortaleza e Caucaia, Maracanaú, Eusébio); retirada pode pagar na hora.
+  const area = deliveryArea(editing || !hasAddress ? addr.city : quote.delivery_address ?? "");
+  const local = area !== null;
+  const metro = area === "metro";
   const canPayLater = only15 && (mode === "retirada" || (mode === "entrega" && local));
 
   const call = async (args: Record<string, unknown>) => {
@@ -182,7 +190,7 @@ export function PublicCheckoutCard({ quote, total, onUpdated, onPayNow, onPayOnD
       const notLocal = e instanceof Error && e.message === "not_local";
       reportError(e, {
         scope: "public-checkout/pay-later",
-        fallbackMessage: notLocal ? "Pagamento na entrega só em Fortaleza. Pague agora pelo link." : "Não conseguimos salvar a escolha. Tente de novo.",
+        fallbackMessage: notLocal ? "Pagamento na entrega só em Fortaleza, Caucaia, Maracanaú e Eusébio. Pague agora pelo link." : "Não conseguimos salvar a escolha. Tente de novo.",
       });
     } finally {
       setSaving(false);
@@ -244,11 +252,16 @@ export function PublicCheckoutCard({ quote, total, onUpdated, onPayNow, onPayOnD
             <div className="space-y-1">
               <p className="text-xs font-semibold text-green-700 flex items-center gap-1.5">
                 <Truck className="w-3.5 h-3.5" />
-                Pagando agora: entrega grátis em Fortaleza{only15 ? " · pronto em 24h" : ""}
+                {metro
+                  ? <>Pagando agora: entrega por {formatCurrency(METRO_FEE_NOW)} em Caucaia, Maracanaú e Eusébio</>
+                  : <>Pagando agora: entrega grátis em Fortaleza</>}
+                {only15 ? " · pronto em 24h" : ""}
               </p>
               {only15 && (
                 <p className="text-xs text-slate-500 pl-5">
-                  Pagando na entrega: + {formatCurrency(DELIVERY_FEE_PIX)} no Pix ou + {formatCurrency(DELIVERY_FEE_OTHER)} em dinheiro ou cartão
+                  {metro
+                    ? <>Pagando na entrega: + {formatCurrency(METRO_FEE_LATER)}</>
+                    : <>Pagando na entrega: + {formatCurrency(DELIVERY_FEE_PIX)} no Pix ou + {formatCurrency(DELIVERY_FEE_OTHER)} em dinheiro ou cartão</>}
                 </p>
               )}
             </div>
@@ -312,6 +325,9 @@ export function PublicCheckoutCard({ quote, total, onUpdated, onPayNow, onPayOnD
             Pagar agora · Pix ou cartão
           </Button>
           <p className="text-[11px] text-center text-slate-500">Pix ou cartão em até 3x sem juros · pagamento seguro InfinityPay</p>
+          {mode === "entrega" && metro && Number(quote.delivery_fee || 0) !== METRO_FEE_NOW && (
+            <p className="text-[11px] text-center text-slate-500">+ {formatCurrency(METRO_FEE_NOW)} de entrega em Caucaia, Maracanaú e Eusébio (entra no link)</p>
+          )}
           {canPayLater && !later && <button
             type="button"
             onClick={() => setLater(true)}
@@ -331,7 +347,9 @@ export function PublicCheckoutCard({ quote, total, onUpdated, onPayNow, onPayOnD
                 </Button>
               ) : (
                 <div className="grid grid-cols-1 gap-2">
-                  {([
+                  {(metro ? [
+                    { value: "entrega_outro" as const, label: "Pix, dinheiro ou cartão na entrega", fee: METRO_FEE_LATER },
+                  ] : [
                     { value: "entrega_pix" as const, label: "Pix na entrega", fee: DELIVERY_FEE_PIX },
                     { value: "entrega_outro" as const, label: "Dinheiro ou cartão na entrega", fee: DELIVERY_FEE_OTHER },
                   ]).map(({ value, label, fee }) => (
@@ -342,7 +360,7 @@ export function PublicCheckoutCard({ quote, total, onUpdated, onPayNow, onPayOnD
                   ))}
                 </div>
               )}
-              <button type="button" onClick={() => setLater(false)} className="text-xs font-bold text-slate-500 underline">Voltar e pagar agora com entrega grátis</button>
+              <button type="button" onClick={() => setLater(false)} className="text-xs font-bold text-slate-500 underline">{metro ? `Voltar e pagar agora com entrega por ${formatCurrency(METRO_FEE_NOW)}` : "Voltar e pagar agora com entrega grátis"}</button>
             </div>
           )}
           {!only15 && <p className="text-[11px] text-center text-slate-500">20 e 30 cm são feitos sob encomenda: pagamento no pedido, pronto em 7 dias úteis.</p>}
