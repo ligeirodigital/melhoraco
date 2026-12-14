@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { openUberDelivery } from "@/lib/uberLink";
 import { DbProduct, fetchProducts, saveFullQuote, upsertClient, fetchClients, DbClient, supabase, deleteProduct, deleteProductVariant, hideProduct } from "@/lib/cloudStore";
 import { useAuth } from "@/hooks/useAuth";
 import { useQueryClient } from "@tanstack/react-query";
@@ -633,11 +634,9 @@ export default function QuoteForm({
                             const ok = await handleCopy();
                             if (!ok) return;
                             const nickname = clientName ? `Entrega ${clientName}` : "Entrega Melhoraço";
-                            const url = `https://m.uber.com/ul/?action=setPickup&pickup=my_location` +
-                              `&dropoff[formatted_address]=${encodeURIComponent(fullAddress)}` +
-                              `&dropoff[nickname]=${encodeURIComponent(nickname)}` +
-                              `&product_id=uber-flash`;
-                            window.open(url, "_blank", "noopener,noreferrer");
+                            // Destino com localização (o Uber só preenche assim); no app, escolha Flash.
+                            const found = await openUberDelivery(fullAddress, nickname);
+                            toast.message(found ? "Destino preenchido no Uber: escolha Flash" : "Não achei o endereço no mapa: cole o endereço copiado no Uber");
                           }}
                           className="h-12 sm:h-14 rounded-2xl bg-black text-white font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 hover:bg-black/90 transition-all active:scale-[0.98]"
                         >
