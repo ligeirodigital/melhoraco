@@ -26,7 +26,7 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (req.method !== "POST") return json({ error: "Método não permitido" }, 405);
 
-  let body: { to?: string; text?: string; quote_id?: string; status_id?: string };
+  let body: { to?: string; text?: string; quote_id?: string; status_id?: string; force?: boolean };
   try { body = await req.json(); } catch { return json({ error: "Pedido inválido" }, 400); }
 
   // Chamado pelo banco quando um orçamento manual é salvo (gatilho em quote_items, com o segredo do cron).
@@ -54,7 +54,8 @@ Deno.serve(async (req) => {
   if (!admin && !editor) return json({ error: "Sem permissão para responder no WhatsApp" }, 403);
 
   // Orçamento feito à mão: manda o resumo + link da página do orçamento para o telefone do cliente.
-  if (body.quote_id) return await sendQuote(String(body.quote_id), userData.user.id);
+  // force: botão "Enviar orçamento no WhatsApp" (reenvia mesmo se já foi mandado antes).
+  if (body.quote_id) return await sendQuote(String(body.quote_id), userData.user.id, body.force === true);
   // Conversa do Instagram (contato 'ig:<id>'): responde pelo Direct.
   if (String(body.to ?? "").startsWith("ig:")) return await sendInstagram(String(body.to), String(body.text ?? "").trim(), userData.user.id);
   const to = String(body.to ?? "").replace(/\D/g, "");
@@ -155,16 +156,21 @@ export function quoteMessage(q: { name: string | null; total: number; deadline: 
     groups.set(base, g);
   }
   const lines = [...groups].map(([base, g]) => {
-    const nums = g.numbers.length ? (g.numbers.every((n) => n.length === 1) ? g.numbers.join("") : g.numbers.join(", ")) : "";
+    // Um dígito por item: até 5 é uma casa só ("1", "2", "5" → 125); mais que isso são várias casas
+    // e juntar viraria "125125A125B" — aí mostra só a quantidade de peças.
+    const singles = g.numbers.length > 0 && g.numbers.every((n) => n.length === 1);
+    const nums = !g.numbers.length || (singles && g.numbers.length > 5) ? "" : singles ? g.numbers.join("") : g.numbers.join(", ");
     return `▫️ ${base}${nums ? ` · nº ${nums}` : ""} (${g.pieces} ${g.pieces === 1 ? "peça" : "peças"})`;
   });
-  const first = (q.name ?? "").trim().split(/\s+/)[0];
+  // Só nome de verdade (letras); nome de WhatsApp com emoji ou número fica de fora ("Olá!").
+  const word = (q.name ?? "").trim().split(/\s+/)[0] ?? "";
+  const first = /^[A-Za-zÀ-ÖØ-öø-ÿ]{2,20}$/.test(word) ? word.charAt(0).toUpperCase() + word.slice(1).toLowerCase() : "";
   const prazo = q.deadline?.trim()
     ? `\n⏱️ Prazo: ${/^24\s*h/i.test(q.deadline.trim()) ? "pronto em 24 horas" : q.deadline.trim()}` : "";
   return `Olá${first ? `, ${first}` : ""}! Aqui é a Melhoraço 👋\n\nSeu orçamento Melhoraço ✅\n${lines.join("\n")}\n\nTotal: por *${brl(q.total)}*\n💳 ou 3x de ${brl(q.total / 3)} sem juros no cartão${prazo}\n\n👉 Veja os detalhes e feche pelo link (Pix ou cartão, entrega ou retirada):\n${q.link}`;
 }
 
-async function sendQuote(quoteId: string, userId: string | null) {
+async function sendQuote(quoteId: string, userId: string | null, force = false) {
   const [q] = await sql`
     select q.id, q.client_view_token, q.deadline, q.status, q.payment_status, c.name, c.phone,
            melhoraco.quote_total(q.id)::float as total
@@ -180,7 +186,9 @@ async function sendQuote(quoteId: string, userId: string | null) {
   if (!base || !apiKey || !instance) return json({ error: "Evolution API ainda não configurada.", code: "not_configured" }, 412);
 
   // Uma vez só por orçamento (o banco e a tela podem pedir ao mesmo tempo).
-  const claimed = await sql`
+  const claimed = force
+    ? await sql`update melhoraco.quotes set manual_quote_sent_at = now() where id = ${quoteId} returning id`
+    : await sql`
     update melhoraco.quotes set manual_quote_sent_at = now()
     where id = ${quoteId} and manual_quote_sent_at is null returning id`;
   if (!claimed.length) return json({ ok: true, skipped: "already_sent" });

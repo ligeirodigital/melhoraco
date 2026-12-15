@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { sendQuoteWhatsApp } from "@/lib/sendQuoteWhatsApp";
 import { openUberDelivery } from "@/lib/uberLink";
 import { DbProduct, fetchProducts, saveFullQuote, upsertClient, fetchClients, DbClient, supabase, deleteProduct, deleteProductVariant, hideProduct } from "@/lib/cloudStore";
 import { useAuth } from "@/hooks/useAuth";
@@ -1368,16 +1369,7 @@ export default function QuoteForm({
 /** Manda o orçamento recém-criado para o WhatsApp do cliente (pelo WhatsApp da loja). */
 async function sendQuoteToClient(quoteId: string) {
   try {
-    const { data } = await supabase.auth.getSession();
-    const token = data.session?.access_token;
-    if (!token) return;
-    const res = await fetch(functionUrl("whatsapp-send"), {
-      method: "POST",
-      headers: { "Content-Type": "application/json", apikey: SUPABASE_PUBLISHABLE_KEY, Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ quote_id: quoteId }),
-    });
-    const out = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(out?.error || `Erro ${res.status}`);
+    await sendQuoteWhatsApp(quoteId);
     toast.success("Orçamento enviado no WhatsApp do cliente ✅");
   } catch (e) {
     toast.error(`Orçamento salvo, mas não foi enviado no WhatsApp: ${e instanceof Error ? e.message : "erro"}`);
