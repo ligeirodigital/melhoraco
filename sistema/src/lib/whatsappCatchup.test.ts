@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { catchupKind, catchupPriority, type CatchupFacts } from "../../supabase/functions/_shared/whatsappAutomation";
+import { catchupKind, catchupPriority, isConversationCloser, shouldSendHold, type CatchupFacts } from "../../supabase/functions/_shared/whatsappAutomation";
 
 const now = new Date("2026-12-08T15:00:00Z");
 const ago = (min: number) => new Date(now.getTime() - min * 60_000).toISOString();
@@ -48,5 +48,30 @@ describe("catchupKind (retomada de quem ficou sem resposta)", () => {
   it("prioridade: negociação antes de pedido e de contato novo", () => {
     expect(catchupPriority("lead")).toBeLessThan(catchupPriority("pedido"));
     expect(catchupPriority("pedido")).toBeLessThan(catchupPriority("novo"));
+  });
+});
+
+describe("isConversationCloser (mensagem que não pede resposta)", () => {
+  it.each([
+    ["Ok muito obrigada.", "text"], ["Vou  ver? Obrigado  uma boa noite.", "text"], ["Nao, vou deixar pra o próximo ano.", "text"],
+    ["já comprei muito obrigada", "text"], ["Obg. Vou pesquisar e se for o caso...retorno", "text"], ["[figurinha]", "sticker"],
+    ["Olá!\n\nTudo bem! \n\nEm breve, retorno o contato 💎", "text"], ["Ok", "text"], ["Ok ..obgdo", "text"], ["nao", "text"],
+    ["👍🙏", "text"],
+  ])("encerra: %s", (text, type) => {
+    expect(isConversationCloser(text, type)).toBe(true);
+  });
+  it.each([
+    ["Gostaria de fazer um pedido de numeros residenciais.", "text"], ["Moro no Crato Ceará", "text"], ["Bom dia", "text"],
+    ["Ok, quanto fica o 125?", "text"], ["obrigado, e o de 20cm?", "text"], ["[áudio]", "audio"], ["[imagem]", "image"],
+  ])("pede resposta: %s", (text, type) => {
+    expect(isConversationCloser(text, type)).toBe(false);
+  });
+  it("catchupKind ignora quem encerrou a conversa", () => {
+    expect(kind({ lastText: "Ok muito obrigada.", lastType: "text" })).toBeNull();
+    expect(kind({ lastText: "Gostaria de fazer um pedido", lastType: "text" })).toBe("lead");
+  });
+  it("aviso \"já te respondo\" só até 24h", () => {
+    expect(shouldSendHold(ago(60), now)).toBe(true);
+    expect(shouldSendHold(ago(30 * 60), now)).toBe(false);
   });
 });
