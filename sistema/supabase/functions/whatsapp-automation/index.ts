@@ -15,7 +15,7 @@
 import postgres from "npm:postgres@3.4.4";
 import {
   catchupKind, catchupPriority, DEFAULT_CATCHUP_HOLD_TEXT, shouldSendHold, type CatchupKind,
-  desiredNumberFromNotes, dueStep, fillTemplate, fillVars, firstName, isQuoteMessage, quoteValues, renderOutreach, renderPostsale,
+  desiredNumberFromNotes, dueStep, fillTemplate, fillVars, firstName, isQuoteMessage, quoteValues, postsaleDueStep, renderOutreach, renderPostsale, renderPostsaleStep,
   renderSiteFollowup, withinOutreachHours,
   withinSendingHours, withoutPhotoLine, withLink,
   type AutomationSettings, type Sequence,
@@ -264,33 +264,47 @@ async function talkingSince(phone: string, interval: string): Promise<boolean> {
   return !!r?.busy;
 }
 
-/** Pós-venda: 24h depois de entrar em "Pós venda", pede foto, avaliação e passa o cupom de indicação. */
+/**
+ * Pós-venda em 3 mensagens, contadas de quando o pedido entra em "Pós venda": 1 dia (avaliação no
+ * Google), 3 dias (indicação com link próprio /i/<código>) e 15 dias (foto). Uma por rodada.
+ */
 async function sendPostsale(settings: AutomationSettings): Promise<Record<string, unknown>> {
   if (budget <= 0) return { skipped: "limite por hora" };
   if (!settings.postsale_enabled) return { skipped: "desligado" };
   if (!withinOutreachHours()) return { skipped: "fora do horário" };
   const candidates = await sql`
-    select q.id, c.name, c.phone from melhoraco.quotes q join melhoraco.clients c on c.id = q.client_id
-    where q.pos_venda_at < now() - interval '24 hours' and q.pos_venda_at > now() - interval '20 days'
-      and q.postsale_sent_at is null
-    order by q.pos_venda_at limit 5`;
+    select q.id, q.pos_venda_at, q.postsale_step, c.name, c.phone
+    from melhoraco.quotes q join melhoraco.clients c on c.id = q.client_id
+    where q.pos_venda_at < now() - interval '24 hours' and q.pos_venda_at > now() - interval '25 days'
+      and q.postsale_step < 3
+      and (q.postsale_step = 0 or q.postsale_sent_at is null or q.postsale_sent_at < now() - interval '1 day') -- 1 dia entre uma e outra
+    order by q.pos_venda_at limit 20`;
   for (const q of candidates) {
+    const step = postsaleDueStep(Number(q.postsale_step), q.pos_venda_at as string);
+    if (!step) continue;
     const phone = waPhone(q.phone);
     if (!phone) {
-      await sql`update melhoraco.quotes set postsale_sent_at = now() where id = ${q.id}`; // sem WhatsApp: não tenta de novo
+      await sql`update melhoraco.quotes set postsale_step = 3, postsale_sent_at = coalesce(postsale_sent_at, now()) where id = ${q.id}`; // sem WhatsApp
       continue;
     }
     if (await talkingSince(phone, "6 hours")) continue;
-    const [{ code }] = await sql`select melhoraco.ensure_referral_code(${q.id}) as code`;
-    const text = renderPostsale(settings.postsale_text, q.name ?? "", code, settings.review_url);
-    if (!text) continue;
-    const sent = await sendEvolutionText(sql, phone, text, { automation: "postsale", quote_id: q.id });
+    let link: string | null = null;
+    if (step === 2) {
+      const [{ code }] = await sql`select melhoraco.ensure_referral_code(${q.id}) as code`;
+      link = code ? `https://melhoraco.vercel.app/sistema/i/${code}` : null;
+    }
+    const text = renderPostsaleStep(step, settings, q.name ?? "", settings.review_url, link);
+    if (!text) {
+      await sql`update melhoraco.quotes set postsale_step = ${step} where id = ${q.id}`; // sem o necessário: pula esta
+      continue;
+    }
+    const sent = await sendEvolutionText(sql, phone, text, { automation: "postsale", step, quote_id: q.id });
     if (sent.ok) {
       budget--;
-      await sql`update melhoraco.quotes set postsale_sent_at = now() where id = ${q.id}`;
-      return { sent: q.id };
+      await sql`update melhoraco.quotes set postsale_step = ${step}, postsale_sent_at = now() where id = ${q.id}`; // última enviada
+      return { sent: q.id, step };
     }
-    return { failed: q.id, error: sent.error };
+    return { failed: q.id, step, error: sent.error };
   }
   return { skipped: "nada pendente" };
 }

@@ -353,3 +353,31 @@ describe("QUERO depois de dizer que não ia querer", () => {
     for (const t of ["não quero", "obrigado", "quanto custa o número que eu quero colocar na minha casa nova amanhã?", ""]) expect(_restart(t)).toBe(false);
   });
 });
+
+import { postsaleDueStep as _due, renderPostsaleStep as _render } from "../../supabase/functions/_shared/whatsappAutomation";
+describe("pós-venda em 3 mensagens", () => {
+  const base = new Date("2026-12-01T12:00:00Z");
+  const at = (days: number) => new Date(base.getTime() + days * 86_400_000);
+  it("1 dia: avaliação · 3 dias: indicação · 15 dias: foto, uma de cada vez", () => {
+    expect(_due(0, base, at(0.5))).toBeNull();
+    expect(_due(0, base, at(1))).toBe(1);
+    expect(_due(1, base, at(2))).toBeNull();
+    expect(_due(1, base, at(3))).toBe(2);
+    expect(_due(2, base, at(14))).toBeNull();
+    expect(_due(2, base, at(15))).toBe(3);
+    expect(_due(3, base, at(30))).toBeNull();
+    expect(_due(0, base, at(20))).toBe(1); // atrasado: manda a próxima, não pula
+  });
+  const s = {
+    postsale_review_text: "Oi{nome}! Avalia? {avaliacao}",
+    postsale_referral_text: "Oi{nome}! Indica: {link_indicacao}",
+    postsale_photo_text: "Oi{nome}! Foto?",
+  };
+  it("preenche nome, avaliação e link; sem o link não manda", () => {
+    expect(_render(1, s, "anna rachel", "https://g.page/x/review", null)).toBe("Oi Anna! Avalia? https://g.page/x/review");
+    expect(_render(2, s, "Anna", null, "https://m/i/ANNA59")).toBe("Oi Anna! Indica: https://m/i/ANNA59");
+    expect(_render(2, s, "Anna", null, null)).toBeNull();
+    expect(_render(1, s, "Anna", "", null)).toBeNull();
+    expect(_render(3, s, "❤️", null, null)).toBe("Oi! Foto?");
+  });
+});

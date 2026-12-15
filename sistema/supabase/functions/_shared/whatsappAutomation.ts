@@ -33,6 +33,9 @@ export interface AutomationSettings {
   closing_upsell_text: string;
   postsale_enabled: boolean;
   postsale_text: string;
+  postsale_review_text?: string;
+  postsale_referral_text?: string;
+  postsale_photo_text?: string;
   review_url: string | null;
   pay_reminder_enabled: boolean;
   pay_reminder_text: string;
@@ -453,6 +456,32 @@ export function renderPostsale(template: string, name: string, coupon: string | 
   return fillTemplate(template, firstName(name))
     .replace(/\{avaliacao_frase\}/g, () => (review ? `\n\nE se puder deixar uma avaliação no Google, ajuda demais a gente ⭐ ${review}` : ""))
     .replace(/\{cupom\}/g, () => coupon ?? "");
+}
+
+/** Pós-venda em 3 mensagens: 1 dia (avaliação), 3 dias (indicação) e 15 dias (foto) depois de entrar em "Pós venda". */
+export const POSTSALE_DELAYS_DAYS = [1, 3, 15] as const;
+
+/** Próxima mensagem do pós-venda (1, 2 ou 3) que já venceu, ou null. Uma por vez, na ordem. */
+export function postsaleDueStep(sentStep: number, posVendaAt: string | Date, now: Date = new Date()): 1 | 2 | 3 | null {
+  const next = sentStep + 1;
+  if (next < 1 || next > 3) return null;
+  const since = now.getTime() - new Date(posVendaAt).getTime();
+  return since >= POSTSALE_DELAYS_DAYS[next - 1] * 86_400_000 ? (next as 1 | 2 | 3) : null;
+}
+
+/** Texto da mensagem do pós-venda. Sem o que ela precisa (link de avaliação, código), não manda. */
+export function renderPostsaleStep(
+  step: 1 | 2 | 3,
+  s: Pick<AutomationSettings, "postsale_review_text" | "postsale_referral_text" | "postsale_photo_text">,
+  name: string, reviewUrl: string | null, referralLink: string | null,
+): string | null {
+  const template = step === 1 ? s.postsale_review_text : step === 2 ? s.postsale_referral_text : s.postsale_photo_text;
+  if (!template?.trim()) return null;
+  if (/\{avaliacao\}/.test(template) && !reviewUrl?.trim()) return null;
+  if (/\{link_indicacao\}/.test(template) && !referralLink) return null;
+  return fillTemplate(template, firstName(name))
+    .replace(/\{avaliacao\}/g, () => (reviewUrl ?? "").trim())
+    .replace(/\{link_indicacao\}/g, () => referralLink ?? "");
 }
 
 /** Possíveis códigos de indicação na mensagem ("MARIA42", "código joao37"): letras seguidas de 2 dígitos. */
