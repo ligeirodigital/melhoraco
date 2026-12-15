@@ -16,8 +16,8 @@ export const INSTALLATION_FEE = 100;
 /** Entrega em Fortaleza com pagamento na entrega (o servidor aplica os mesmos valores). */
 export const DELIVERY_FEE_PIX = 30;
 export const DELIVERY_FEE_OTHER = 50;
-/** Região metropolitana (somente Caucaia, Maracanaú e Eusébio): pagando no pedido / na entrega. */
-export const METRO_FEE_NOW = 10;
+/** Região metropolitana (entrega por Uber Flash): pagando no pedido / na entrega. */
+export const METRO_FEE_NOW = 20;
 export const METRO_FEE_LATER = 50;
 
 
@@ -71,7 +71,7 @@ export function PublicCheckoutCard({ quote, total, onUpdated, onPayNow, onPayOnD
   const installationEditable = installationFee === 0 || installationFee === INSTALLATION_FEE;
   const only15 = (quote.quote_items ?? []).every(i => sizeLabel(i.product_name) === "15 cm");
   const [later, setLater] = useState(false);
-  // Pagar na entrega só na entrega local (Fortaleza e Caucaia, Maracanaú, Eusébio); retirada pode pagar na hora.
+  // Pagar na entrega só na entrega local (Fortaleza e região metropolitana); retirada pode pagar na hora.
   const area = deliveryArea(editing || !hasAddress ? addr.city : quote.delivery_address ?? "");
   const local = area !== null;
   const metro = area === "metro";
@@ -190,7 +190,7 @@ export function PublicCheckoutCard({ quote, total, onUpdated, onPayNow, onPayOnD
       const notLocal = e instanceof Error && e.message === "not_local";
       reportError(e, {
         scope: "public-checkout/pay-later",
-        fallbackMessage: notLocal ? "Pagamento na entrega só em Fortaleza, Caucaia, Maracanaú e Eusébio. Pague agora pelo link." : "Não conseguimos salvar a escolha. Tente de novo.",
+        fallbackMessage: notLocal ? "Pagamento na entrega só em Fortaleza e região metropolitana. Pague agora pelo link." : "Não conseguimos salvar a escolha. Tente de novo.",
       });
     } finally {
       setSaving(false);
@@ -253,7 +253,7 @@ export function PublicCheckoutCard({ quote, total, onUpdated, onPayNow, onPayOnD
               <p className="text-xs font-semibold text-green-700 flex items-center gap-1.5">
                 <Truck className="w-3.5 h-3.5" />
                 {metro
-                  ? <>Pagando agora: entrega por {formatCurrency(METRO_FEE_NOW)} em Caucaia, Maracanaú e Eusébio</>
+                  ? <>Pagando agora: entrega por {formatCurrency(METRO_FEE_NOW)} na região metropolitana</>
                   : <>Pagando agora: entrega grátis em Fortaleza</>}
                 {only15 ? " · pronto em 24h" : ""}
               </p>
@@ -326,7 +326,7 @@ export function PublicCheckoutCard({ quote, total, onUpdated, onPayNow, onPayOnD
           </Button>
           <p className="text-[11px] text-center text-slate-500">Pix ou cartão em até 3x sem juros · pagamento seguro InfinityPay</p>
           {mode === "entrega" && metro && Number(quote.delivery_fee || 0) !== METRO_FEE_NOW && (
-            <p className="text-[11px] text-center text-slate-500">+ {formatCurrency(METRO_FEE_NOW)} de entrega em Caucaia, Maracanaú e Eusébio (entra no link)</p>
+            <p className="text-[11px] text-center text-slate-500">+ {formatCurrency(METRO_FEE_NOW)} de entrega na região metropolitana (entra no link)</p>
           )}
           {canPayLater && !later && <button
             type="button"

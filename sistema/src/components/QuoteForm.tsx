@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import { sendQuoteWhatsApp } from "@/lib/sendQuoteWhatsApp";
+import { openUberDelivery } from "@/lib/uberLink";
 import { DbProduct, fetchProducts, saveFullQuote, upsertClient, fetchClients, DbClient, supabase, deleteProduct, deleteProductVariant, hideProduct } from "@/lib/cloudStore";
 import { useAuth } from "@/hooks/useAuth";
 import { useQueryClient } from "@tanstack/react-query";
@@ -90,7 +91,8 @@ export default function QuoteForm({
       price: i.unit_price,
       originalPrice: i.product?.price || i.unit_price, // Fallback if no product linked
       quantity: i.quantity,
-      cost: i.product?.cost || 0,
+      // Custo salvo no item (item manual) ou o do produto; antes o do item manual se perdia ao editar.
+      cost: Number(i.fixed_cost) || i.product?.cost || 0,
       discount: i.unit_discount || 0,
       discountType: i.unit_discount_type || "fixed"
     })) || []
@@ -118,7 +120,7 @@ export default function QuoteForm({
   const addCustomItem = () => {
     const name = customName.trim();
     const price = parseBRNumber(customPrice);
-    const cost = parseBRNumber(customCost);
+    const cost = customIsService ? 0 : parseBRNumber(customCost);
     const qty = Math.max(1, Number(customQty) || 1);
     if (!name) return toast.error("Informe a descrição do serviço");
     if (!price || price <= 0) return toast.error("Informe um preço válido");
@@ -634,11 +636,9 @@ export default function QuoteForm({
                             const ok = await handleCopy();
                             if (!ok) return;
                             const nickname = clientName ? `Entrega ${clientName}` : "Entrega Melhoraço";
-                            const url = `https://m.uber.com/ul/?action=setPickup&pickup=my_location` +
-                              `&dropoff[formatted_address]=${encodeURIComponent(fullAddress)}` +
-                              `&dropoff[nickname]=${encodeURIComponent(nickname)}` +
-                              `&product_id=uber-flash`;
-                            window.open(url, "_blank", "noopener,noreferrer");
+                            // Destino com localização (o Uber só preenche assim); no app, escolha Flash.
+                            const found = await openUberDelivery(fullAddress, nickname);
+                            toast.message(found ? "Destino preenchido no Uber: escolha Flash" : "Não achei o endereço no mapa: cole o endereço copiado no Uber");
                           }}
                           className="h-12 sm:h-14 rounded-2xl bg-black text-white font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 hover:bg-black/90 transition-all active:scale-[0.98]"
                         >
@@ -1104,24 +1104,34 @@ export default function QuoteForm({
                   onChange={(e) => setCustomName(e.target.value)}
                   className="h-10 rounded-xl bg-white border-none font-bold text-sm"
                 />
-                <div className="flex gap-2">
-                  <Input
-                    type="number"
-                    inputMode="decimal"
-                    placeholder="Preço R$"
-                    value={customPrice}
-                    onChange={(e) => setCustomPrice(e.target.value)}
-                    className="h-10 rounded-xl bg-white border-none font-bold text-sm flex-1"
-                  />
-                  <Input
-                    type="number"
-                    inputMode="decimal"
-                    placeholder="CMV R$"
-                    value={customCost}
-                    onChange={(e) => setCustomCost(e.target.value)}
-                    className="h-10 rounded-xl bg-white border-none font-bold text-sm flex-1"
-                  />
-                  <label className="flex items-center gap-1.5 text-[11px] font-bold text-slate-500 whitespace-nowrap min-h-[44px] px-1">
+                {/* Preço e custo em linha própria, com nome visível (antes ficavam espremidos ao lado do Add). */}
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="space-y-1">
+                    <span className="text-[10px] font-black uppercase tracking-wider text-slate-500">Preço de venda (R$)</span>
+                    <Input
+                      type="number"
+                      inputMode="decimal"
+                      placeholder="0,00"
+                      value={customPrice}
+                      onChange={(e) => setCustomPrice(e.target.value)}
+                      className="h-10 rounded-xl bg-white border-none font-bold text-sm"
+                    />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="text-[10px] font-black uppercase tracking-wider text-slate-500">Custo / CMV (R$)</span>
+                    <Input
+                      type="number"
+                      inputMode="decimal"
+                      placeholder={customIsService ? "sem custo" : "0,00"}
+                      value={customIsService ? "" : customCost}
+                      disabled={customIsService}
+                      onChange={(e) => setCustomCost(e.target.value)}
+                      className="h-10 rounded-xl bg-white border-none font-bold text-sm disabled:opacity-50"
+                    />
+                  </label>
+                </div>
+                <div className="flex items-center gap-2">
+                  <label className="flex items-center gap-1.5 text-[11px] font-bold text-slate-500 whitespace-nowrap min-h-[44px] px-1 flex-1">
                     <input
                       type="checkbox"
                       checked={customIsService}
@@ -1130,14 +1140,17 @@ export default function QuoteForm({
                     />
                     Serviço sem custo
                   </label>
-                  <Input
-                    type="number"
-                    inputMode="numeric"
-                    placeholder="Qtd"
-                    value={customQty}
-                    onChange={(e) => setCustomQty(e.target.value)}
-                    className="h-10 rounded-xl bg-white border-none font-bold text-sm w-16 text-center"
-                  />
+                  <label className="flex items-center gap-1.5">
+                    <span className="text-[10px] font-black uppercase tracking-wider text-slate-500">Qtd</span>
+                    <Input
+                      type="number"
+                      inputMode="numeric"
+                      placeholder="1"
+                      value={customQty}
+                      onChange={(e) => setCustomQty(e.target.value)}
+                      className="h-10 rounded-xl bg-white border-none font-bold text-sm w-16 text-center"
+                    />
+                  </label>
                   <button
                     type="button"
                     onClick={addCustomItem}
@@ -1147,7 +1160,7 @@ export default function QuoteForm({
                   </button>
                 </div>
                 <p className="text-[9px] font-bold text-slate-400">
-                  Use para itens fora do catálogo (letreiros, placas, projetos sob medida). CMV é opcional e entra no custo da DRE.
+                  Use para itens fora do catálogo (letreiros, placas, projetos sob medida). O custo (CMV) entra na DRE; sem material, marque "Serviço sem custo".
                 </p>
               </div>
 
