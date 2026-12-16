@@ -103,7 +103,7 @@ export function ProfitCard() {
 
       {editing && (
         <div className="rounded-2xl border bg-slate-50 p-3 grid grid-cols-2 sm:grid-cols-5 gap-2 items-end text-sm">
-          <label className="space-y-1 col-span-2 sm:col-span-1"><span className="text-xs text-muted-foreground">Anúncio no mês (R$)</span>
+          <label className="space-y-1 col-span-2 sm:col-span-1"><span className="text-xs text-muted-foreground">Anúncio no mês, com imposto (R$)</span>
             <Input value={form.ads} onChange={(e) => setForm({ ...form, ads: e.target.value })} inputMode="decimal" /></label>
           <label className="space-y-1"><span className="text-xs text-muted-foreground">Cartão 1x (%)</span>
             <Input value={form.fee1} onChange={(e) => setForm({ ...form, fee1: e.target.value })} inputMode="decimal" /></label>
@@ -115,7 +115,7 @@ export function ProfitCard() {
             <Button size="sm" onClick={save} disabled={saving}>Salvar</Button>
             <Button size="sm" variant="ghost" onClick={() => setEditing(false)}>Cancelar</Button>
           </div>
-          <p className="col-span-2 sm:col-span-5 text-xs text-muted-foreground">Taxas da InfinitePay pelo link de pagamento; confira no app as do seu plano. Pix e dinheiro não têm taxa.</p>
+          <p className="col-span-2 sm:col-span-5 text-xs text-muted-foreground">O anúncio da Meta entra sozinho todo dia (gasto + imposto, aba Resultados); só mude à mão se precisar corrigir. Taxas da InfinitePay pelo link de pagamento; confira no app as do seu plano. Pix e dinheiro não têm taxa.</p>
         </div>
       )}
 
