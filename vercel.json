@@ -1,8 +1,24 @@
 {
   "rewrites": [
-    { "source": "/privacidade", "destination": "/privacidade.html" },
-    { "source": "/sistema", "destination": "https://melhoraco-sistema.vercel.app/sistema/" },
-    { "source": "/sistema/", "destination": "https://melhoraco-sistema.vercel.app/sistema/" },
-    { "source": "/sistema/:path(.*)", "destination": "https://melhoraco-sistema.vercel.app/sistema/:path" }
+    {
+      "source": "/privacidade",
+      "destination": "/privacidade.html"
+    },
+    {
+      "source": "/15cm",
+      "destination": "/15cm.html"
+    },
+    {
+      "source": "/sistema",
+      "destination": "https://melhoraco-sistema.vercel.app/sistema/"
+    },
+    {
+      "source": "/sistema/",
+      "destination": "https://melhoraco-sistema.vercel.app/sistema/"
+    },
+    {
+      "source": "/sistema/:path(.*)",
+      "destination": "https://melhoraco-sistema.vercel.app/sistema/:path"
+    }
   ]
 }
