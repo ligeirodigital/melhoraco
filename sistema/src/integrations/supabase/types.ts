@@ -2291,6 +2291,10 @@ export type Database = {
       }
       create_public_order: { Args: { payload: Json }; Returns: Json }
       public_pay_link: { Args: { p_code: string }; Returns: Json }
+      public_delivery_link: { Args: { p_token: string }; Returns: Json }
+      delivery_confirm: { Args: { p_token: string }; Returns: Json }
+      ensure_delivery_link: { Args: { p_quote: string }; Returns: Json }
+      revoke_delivery_links: { Args: { p_quote: string }; Returns: number }
       pay_link_opened: { Args: { p_code: string }; Returns: undefined }
       sales_goal_summary: { Args: Record<PropertyKey, never>; Returns: Json }
       sales_funnel: { Args: { p_days?: number }; Returns: Json }

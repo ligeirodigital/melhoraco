@@ -25,6 +25,7 @@ const PaymentDiagnostics = lazy(() => import("./pages/PaymentDiagnostics"));
 const SandboxCheckout = lazy(() => import("./pages/SandboxCheckout"));
 const OrderSuccessPage = lazy(() => import("./pages/OrderSuccessPage"));
 const PayLinkPage = lazy(() => import("./pages/PayLinkPage"));
+const DeliveryLinkPage = lazy(() => import("./pages/DeliveryLinkPage"));
 const ShortQuoteLink = lazy(() => import("./pages/ShortQuoteLink"));
 const ReferralPage = lazy(() => import("./pages/ReferralPage"));
 const InstallmentsCheckoutPage = lazy(() => import("./pages/InstallmentsCheckoutPage"));
@@ -116,6 +117,7 @@ const App = () => (
               <Route path="/revendedores" element={<ResellerLP />} />
               <Route path="/p/:slug" element={<ErrorBoundary scope="public-page"><PublicPage /></ErrorBoundary>} />
               <Route path="/pagar/:code" element={<ErrorBoundary scope="pay-link"><PayLinkPage /></ErrorBoundary>} />
+              <Route path="/entrega/:token" element={<ErrorBoundary scope="delivery-link"><DeliveryLinkPage /></ErrorBoundary>} />
               <Route path="/o/:code" element={<ErrorBoundary scope="short-quote"><ShortQuoteLink /></ErrorBoundary>} />
               <Route path="/i/:code" element={<ErrorBoundary scope="referral"><ReferralPage /></ErrorBoundary>} />
               <Route path="/parcelas/:code" element={<ErrorBoundary scope="parcelas"><InstallmentsCheckoutPage /></ErrorBoundary>} />

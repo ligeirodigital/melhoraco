@@ -44,6 +44,7 @@ import { format } from "date-fns";
 import { getBoletoPlan } from "@/lib/receivables";
 import { confirmAction } from "@/lib/confirmAction";
 import { sendQuoteWhatsApp } from "@/lib/sendQuoteWhatsApp";
+import { SendToCourierButton } from "@/components/SendToCourierButton";
 
 const containerVariants: any = {
   hidden: { opacity: 0 },
@@ -592,6 +593,7 @@ const QuoteViewPage = () => {
                           </div>
                         );
                       })()}
+                      <SendToCourierButton quoteId={quote.id} />
                       <button
                         type="button"
                         onClick={async () => {
