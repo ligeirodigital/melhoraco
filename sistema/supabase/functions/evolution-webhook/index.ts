@@ -14,7 +14,7 @@ import { previewUrl, renderPreviewCaption } from "../_shared/fachadaUrl.ts";
 import { checkReceipt, parseReceipt, RECEIPT_PROMPT } from "../_shared/pixReceipt.ts";
 import {
   addressDetails, detectShippingChoice, formatAddress, isLocalCity, lookupCep, packageFor, parseCep, quoteMelhorEnvio, renderShippingChoice, renderShippingQuote,
-  sizeFromItems, type ShippingOption, type ShippingSettings,
+  sizeFromItems, splitCep, type CepAddress, type ShippingOption, type ShippingSettings,
 } from "../_shared/frete.ts";
 
 declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void } | undefined;
@@ -392,13 +392,39 @@ async function handleLeadMessage(lead: any, phone: string, type: string, text: s
   }
 
   // Depois do fechamento: CEP vira endereço no pedido; a resposta seguinte traz número e referência.
+  // Se o CEP já veio junto com o número da casa (antes do orçamento), a próxima resposta já é número e referência.
   if (lead.closing_sent_at && settings.address_enabled && lead.quote_id) {
     const cep = !lead.address_asked_at ? parseCep(text) : null;
     if (cep && await addressFromCep(lead, phone, cep, settings)) return;
-    const recent = lead.address_asked_at && !lead.address_done_at && Date.now() - Date.parse(lead.address_asked_at) < 24 * 3_600_000;
+    const prefilled = !lead.address_asked_at && !lead.address_done_at && await hasCepOnlyAddress(lead.quote_id);
+    const recent = prefilled ||
+      (lead.address_asked_at && !lead.address_done_at && Date.now() - Date.parse(lead.address_asked_at) < 24 * 3_600_000);
     const details = recent ? addressDetails(text) : null;
     if (details) {
       await saveAddressDetails(lead, phone, details, settings);
+      return;
+    }
+  }
+
+  // Número da casa e CEP juntos (o robô pede os dois): orçamento + endereço/frete de uma vez.
+  // Só o CEP, antes do número: anota e pede o número.
+  const withCep = !lead.closing_sent_at && !(lead.houses ?? []).length && lead.quote_id ? splitCep(text) : null;
+  if (withCep) {
+    const place = await saveCep(lead, withCep.cep);
+    const house = parseSizedHouse(withCep.rest) ?? parseHouseNumber(withCep.rest) ?? houseNumberInSentence(withCep.rest);
+    if (house && settings.auto_price_enabled && (!quoteMsg || quoteMsg.automation === "auto_price")) {
+      const size = "size" in house ? house.size : 15;
+      if (size === 15) await autoPrice(lead, phone, house.numero, quoteMsg, settings);
+      else await autoSizePrice(lead, phone, house.numero, size, quoteMsg, settings);
+      await followShipping(phone);
+      return;
+    }
+    if (place && !/\d/.test(withCep.rest)) {
+      const local = isLocalCity(place.city, place.uf);
+      await new Promise((r) => setTimeout(r, 2500));
+      await sendEvolutionText(sql, phone,
+        `Anotei o CEP ✅ (${place.city}/${place.uf})\nAgora me manda o *número da casa* que eu já te passo o valor${local ? " com a entrega grátis" : " com o frete"} 👇`,
+        { automation: "cep_first", cep: withCep.cep });
       return;
     }
   }
@@ -410,13 +436,17 @@ async function handleLeadMessage(lead: any, phone: string, type: string, text: s
     if (settings.auto_price_enabled) {
       if (sized.size === 15) await autoPrice(lead, phone, sized.numero, quoteMsg, settings);
       else await autoSizePrice(lead, phone, sized.numero, sized.size, quoteMsg, settings);
+      await followShipping(phone);
     }
     return;
   }
 
   const house = parseHouseNumber(text);
   if (house) {
-    if (settings.auto_price_enabled) await autoPrice(lead, phone, house.numero, quoteMsg, settings);
+    if (settings.auto_price_enabled) {
+      await autoPrice(lead, phone, house.numero, quoteMsg, settings);
+      await followShipping(phone);
+    }
     return;
   }
 
@@ -466,6 +496,7 @@ async function handleLeadMessage(lead: any, phone: string, type: string, text: s
   if (inSentence && settings.auto_price_enabled && (!quoteMsg || quoteMsg.automation === "auto_price")) {
     if (inSentence.size === 15) await autoPrice(lead, phone, inSentence.numero, quoteMsg, settings);
     else await autoSizePrice(lead, phone, inSentence.numero, inSentence.size, quoteMsg, settings);
+    await followShipping(phone);
     return;
   }
 
@@ -672,6 +703,41 @@ async function sendInstallOrTotalQuote(lead: any, phone: string, settings: Autom
   if (!sent.ok) console.error("install-quote", sent.error);
 }
 
+/**
+ * CEP que chegou antes do fechamento: vira o endereço do pedido (rua/bairro/cidade pelo ViaCEP) se o
+ * atendente ainda não anotou nada. Não manda mensagem; devolve o lugar para decidir frete.
+ */
+async function saveCep(lead: any, cep: string): Promise<CepAddress | null> {
+  const place = await lookupCep(cep);
+  if (!place || !lead.quote_id) return place;
+  const endereco = formatAddress(place, cep);
+  const [q] = await sql`
+    update melhoraco.quotes set delivery_address = ${endereco}, updated_at = now()
+    where id = ${lead.quote_id} and coalesce(trim(delivery_address), '') = ''
+    returning client_id`;
+  if (q?.client_id) {
+    await sql`update melhoraco.clients set cep = ${cep}, address = coalesce(nullif(address, ''), ${endereco.split(" – CEP")[0]}), updated_at = now()
+              where id = ${q.client_id}`;
+  }
+  return place;
+}
+
+/** Endereço do pedido é só o do CEP (o robô anotou, ainda sem número e referência). */
+async function hasCepOnlyAddress(quoteId: string): Promise<boolean> {
+  const [q] = await sql`select delivery_address from melhoraco.quotes where id = ${quoteId}`;
+  const addr = String(q?.delivery_address ?? "");
+  return !!parseCep(addr) && !addr.includes(", nº ");
+}
+
+/** Depois do orçamento: se o CEP anotado é de fora de Fortaleza e região, já cota o frete (PAC/Sedex). */
+async function followShipping(phone: string) {
+  const [lead] = await sql`select * from melhoraco.whatsapp_leads where contact_phone = ${phone}`;
+  if (!lead?.quote_id || lead.shipping_quote || !(lead.houses ?? []).length) return;
+  const [q] = await sql`select delivery_address from melhoraco.quotes where id = ${lead.quote_id}`;
+  const cep = parseCep(q?.delivery_address ?? null);
+  if (cep) await shippingQuote(lead, phone, cep).catch((e) => console.error("frete-auto", e));
+}
+
 /** Cota PAC e Sedex para o CEP do cliente; false quando é local, falta configuração ou a cotação falha (fica com o atendente). */
 async function shippingQuote(lead: any, phone: string, cep: string): Promise<boolean> {
   const [settings] = await sql`select * from melhoraco.shipping_settings where id = 1` as unknown as ShippingSettings[];
@@ -722,7 +788,9 @@ async function shippingChoice(lead: any, phone: string, service: "pac" | "sedex"
 /** CEP depois do fechamento: preenche rua, bairro e cidade no pedido (se ainda vazio) e pede número e referência. */
 async function addressFromCep(lead: any, phone: string, cep: string, settings: AutomationSettings): Promise<boolean> {
   const [quote] = await sql`select delivery_address, client_id from melhoraco.quotes where id = ${lead.quote_id}`;
-  if (!quote || (quote.delivery_address ?? "").trim()) return false; // atendente já anotou
+  const addr = (quote?.delivery_address ?? "").trim();
+  // Atendente já anotou o endereço; o que o robô anotou pelo CEP (sem nº) com o mesmo CEP pode ser refeito.
+  if (!quote || (addr && !(parseCep(addr) === cep && !addr.includes(", nº ")))) return false;
   const place = await lookupCep(cep);
   if (!place) return false;
   const endereco = formatAddress(place, cep);

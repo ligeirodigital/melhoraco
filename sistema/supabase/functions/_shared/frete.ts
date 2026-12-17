@@ -23,6 +23,22 @@ export function parseCep(text: string | null | undefined): string | null {
   return unique.length === 1 ? unique[0] : null;
 }
 
+/**
+ * Número da casa e CEP na mesma mensagem ("245, 60123-456", "casa 12 cep 60.123-456"): separa o CEP e
+ * devolve o resto (sem o CEP e sem a palavra "CEP") para achar o número da casa.
+ */
+export function splitCep(text: string | null | undefined): { cep: string; rest: string } | null {
+  const t = (text ?? "").trim();
+  const cep = parseCep(t);
+  if (!cep) return null;
+  const rest = t
+    .replace(/(?:^|[^\d])(\d{2})\.?(\d{3})-?(\d{3})(?!\d)/g, (m) => (/^\d/.test(m) ? " " : `${m[0]} `))
+    .replace(/\bcep\b\s*:?/gi, " ")
+    .replace(/^[\s,.;:-]+|[\s,.;:-]+$/g, "")
+    .replace(/\s{2,}/g, " ");
+  return { cep, rest };
+}
+
 /** Cliente escolheu o serviço do frete ("sedex", "pode ser pac", "o PAC"). */
 export function detectShippingChoice(text: string | null | undefined): "pac" | "sedex" | null {
   const t = strip(text ?? "");

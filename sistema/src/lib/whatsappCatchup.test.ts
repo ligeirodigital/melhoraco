@@ -75,3 +75,28 @@ describe("isConversationCloser (mensagem que não pede resposta)", () => {
     expect(shouldSendHold(ago(30 * 60), now)).toBe(false);
   });
 });
+
+import { splitCep } from "../../supabase/functions/_shared/frete";
+import { parseHouseNumber, parseSizedHouse } from "../../supabase/functions/_shared/whatsappAutomation";
+
+describe("splitCep (número da casa e CEP na mesma mensagem)", () => {
+  it.each([
+    ["245, 60123-456", "60123456", "245"],
+    ["Casa 12 CEP 60.123-456", "60123456", "12"],
+    ["cep: 60123456 número 1520", "60123456", "1520"],
+    ["60123-456\n245", "60123456", "245"],
+  ])("%s", (text, cep, numero) => {
+    const r = splitCep(text)!;
+    expect(r.cep).toBe(cep);
+    expect(parseHouseNumber(r.rest)?.numero).toBe(numero);
+  });
+  it("com tamanho", () => {
+    const r = splitCep("125 20cm 95700-000")!;
+    expect(r.cep).toBe("95700000");
+    expect(parseSizedHouse(r.rest)).toEqual({ numero: "125", size: 20 });
+  });
+  it("só o CEP", () => {
+    expect(splitCep("meu cep é 60123-456")?.rest).toBe("meu é");
+    expect(splitCep("245")).toBeNull();
+  });
+});
