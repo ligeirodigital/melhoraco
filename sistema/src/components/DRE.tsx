@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect, useRef } from "react";
 import { useDreMetrics, useProjectData } from "@/hooks/useProjectData";
 import { useFinance } from "@/hooks/useFinance";
 import { motion, AnimatePresence } from "framer-motion";
@@ -30,6 +30,14 @@ import { DRECharts } from "./financial/sections/DRECharts";
 import { DRETable } from "./financial/sections/DRETable";
 import { CogsAudit } from "./financial/sections/CogsAudit";
 import { CategoryManager } from "./financial/CategoryManager";
+import { LogisticsExpenseFields, emptyLogisticsValue, type LogisticsExpenseValue } from "./financial/LogisticsExpenseFields";
+import {
+  LOGISTICS_CATEGORY,
+  buildLogisticsDescription,
+  isLogisticsCategory,
+  validateLogisticsExpense,
+  type DeliveryMethod,
+} from "@/lib/logisticsExpense";
 import { InvestorModule } from "./financial/InvestorModule";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
@@ -38,7 +46,8 @@ const FinancialAssistant = React.lazy(() => import("./financial/FinancialAssista
 
 export const DRE = () => {
   const { user } = useAuth();
-  const { quotes, inventory, mutations: projectMutations } = useProjectData();
+  const { quotes, clients, inventory, mutations: projectMutations } = useProjectData();
+  const { expenses: directExpenses, couriers, mutations: financeMutations } = useFinanceData();
   const [period, setPeriod] = useState("month");
   const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
   const [selectedMonth, setSelectedMonth] = useState(new Date().getMonth());
@@ -67,6 +76,12 @@ export const DRE = () => {
   const [cfStatus, setCfStatus] = useState<"pago" | "pendente">("pago");
   const [cfTransactionDate, setCfTransactionDate] = useState(new Date().toISOString().split('T')[0]);
   const [cfQuoteId, setCfQuoteId] = useState<string | null>(null);
+  // Despesa de logística mora em direct_expenses (é de lá que o Lucro real
+  // soma o custo por pedido); editingExpenseId distingue da edição de fluxo.
+  const [editingExpenseId, setEditingExpenseId] = useState<string | null>(null);
+  const [logistics, setLogistics] = useState<LogisticsExpenseValue>(emptyLogisticsValue);
+  const lastAutoDescription = useRef("");
+  const isLogistics = cfType === "expense" && isLogisticsCategory(cfCategory);
   const [showCategoryManager, setShowCategoryManager] = useState(false);
   const [deleteConfirm, setDeleteConfirm] = useState<{ id: string, type: string, name: string, isAutomatic?: boolean } | null>(null);
   const [cfSearchTerm, setCfSearchTerm] = useState("");
@@ -77,16 +92,67 @@ export const DRE = () => {
 
   const filteredCashFlow = useMemo(() => {
     if (!transactions) return [];
-    return transactions.filter(t => {
+    // Despesas de logística (direct_expenses) aparecem na mesma listagem,
+    // mas continuam gravadas fora do fluxo de caixa para a DRE não contar
+    // duas vezes (ela já soma direct_expenses na linha de logística).
+    const logisticsTransactions = (directExpenses.data || [])
+      .filter(e => isLogisticsCategory(e.category))
+      .map(e => ({
+        id: e.id,
+        user_id: e.user_id,
+        amount: Number(e.amount || 0),
+        transaction_date: e.expense_date,
+        description: e.description || "Entrega",
+        type: "expense" as const,
+        category: e.category,
+        status: "pago",
+        created_at: e.created_at,
+        source: "direct-expense",
+        quote_id: e.quote_id ?? null,
+        client_id: e.client_id ?? null,
+        client_name: (clients.data || []).find(c => c.id === e.client_id)?.name ?? null,
+        delivery_method: e.delivery_method ?? null,
+        courier_id: e.courier_id ?? null,
+        courier_name: (couriers.data || []).find(c => c.id === e.courier_id)?.name ?? null,
+      }));
+    const combined = [...transactions, ...logisticsTransactions]
+      .sort((a, b) => new Date(b.transaction_date).getTime() - new Date(a.transaction_date).getTime());
+    return combined.filter(t => {
       const d = new Date(t.transaction_date);
       if (d < dateRange.start || d > dateRange.end) return false;
-      if (cfSearchTerm && !t.description.toLowerCase().includes(cfSearchTerm.toLowerCase()) && !t.category.toLowerCase().includes(cfSearchTerm.toLowerCase())) return false;
+      if (cfSearchTerm && !t.description.toLowerCase().includes(cfSearchTerm.toLowerCase()) && !t.category.toLowerCase().includes(cfSearchTerm.toLowerCase()) && !(t.client_name || "").toLowerCase().includes(cfSearchTerm.toLowerCase()) && !(t.courier_name || "").toLowerCase().includes(cfSearchTerm.toLowerCase())) return false;
       if (cfPaymentMethod !== "all" && (t as any).payment_method !== cfPaymentMethod) return false;
       if (cfStartDate && d < new Date(cfStartDate)) return false;
       if (cfEndDate && d > new Date(cfEndDate)) return false;
       return true;
     });
-  }, [transactions, dateRange, cfSearchTerm, cfPaymentMethod, cfStartDate, cfEndDate]);
+  }, [transactions, directExpenses.data, clients.data, couriers.data, dateRange, cfSearchTerm, cfPaymentMethod, cfStartDate, cfEndDate]);
+
+  // Descrição pré-preenchida da entrega, sem sobrescrever o que foi digitado.
+  useEffect(() => {
+    if (!isLogistics) return;
+    const clientName = (clients.data || []).find(c => c.id === logistics.clientId)?.name;
+    const auto = buildLogisticsDescription(clientName, logistics.deliveryMethod);
+    if (auto && (!cfDescription || cfDescription === lastAutoDescription.current)) {
+      lastAutoDescription.current = auto;
+      setCfDescription(auto);
+    }
+  }, [isLogistics, logistics.clientId, logistics.deliveryMethod, clients.data]);
+
+  const resetCashFlowForm = () => {
+    setEditingCfId(null);
+    setEditingExpenseId(null);
+    setCfDescription("");
+    setCfAmount("");
+    setCfType("expense");
+    setCfCategory("");
+    setCfPaymentMethodInput("");
+    setCfStatus("pago");
+    setCfTransactionDate(new Date().toISOString().split('T')[0]);
+    setCfQuoteId(null);
+    setLogistics(emptyLogisticsValue);
+    lastAutoDescription.current = "";
+  };
 
   const handleExportPDF = async () => {
     if (!dreData) return;
@@ -112,12 +178,37 @@ export const DRE = () => {
 
   const handleSaveCashFlow = async () => {
     if (!user || !cfDescription || !cfAmount || !cfCategory) return toast.error("Preencha todos os campos");
+    if (!(Number(cfAmount) > 0)) return toast.error("Informe um valor maior que zero.");
     try {
       const [year, month, day] = cfTransactionDate.split('-').map(Number);
       const transactionDate = new Date(Date.UTC(year, month - 1, day, 12, 0, 0)).toISOString();
-      await mutations.addCashFlow.mutateAsync({ user_id: user.id, description: cfDescription, amount: Number(cfAmount), type: cfType === "investment" ? "income" : cfType, category: cfCategory, transaction_date: transactionDate, status: cfStatus, payment_method: cfPaymentMethodInput || null, quote_id: cfQuoteId || null, id: editingCfId || undefined });
+      if (isLogistics) {
+        const problem = validateLogisticsExpense(logistics);
+        if (problem) return toast.error(problem);
+        await financeMutations.addExpense.mutateAsync({
+          id: editingExpenseId || undefined,
+          user_id: user.id,
+          // Nome exato que a RPC do Lucro real procura.
+          category: LOGISTICS_CATEGORY,
+          description: cfDescription,
+          amount: Number(cfAmount),
+          expense_date: transactionDate,
+          is_fixed: false,
+          client_id: logistics.clientId,
+          quote_id: logistics.quoteId ?? null,
+          delivery_method: logistics.deliveryMethod as DeliveryMethod,
+          courier_id: logistics.deliveryMethod === "motoboy" ? logistics.courierId : null,
+        });
+        // Lançamento antigo de logística no fluxo de caixa vira despesa
+        // vinculada (senão contaria duas vezes na DRE).
+        if (editingCfId) await mutations.removeCashFlow.mutateAsync(editingCfId);
+      } else {
+        await mutations.addCashFlow.mutateAsync({ user_id: user.id, description: cfDescription, amount: Number(cfAmount), type: cfType === "investment" ? "income" : cfType, category: cfCategory, transaction_date: transactionDate, status: cfStatus, payment_method: cfPaymentMethodInput || null, quote_id: cfQuoteId || null, id: editingCfId || undefined });
+        // Saiu da categoria Logistica ao editar: remove a despesa vinculada.
+        if (editingExpenseId) await financeMutations.removeExpense.mutateAsync(editingExpenseId);
+      }
       setShowCashFlowForm(false);
-      setEditingCfId(null);
+      resetCashFlowForm();
       toast.success("Salvo com sucesso!");
     } catch (e: any) { toast.error(e?.message || "Erro ao salvar."); }
   };
@@ -126,13 +217,33 @@ export const DRE = () => {
     if (!deleteConfirm) return;
     try {
         if (deleteConfirm.type === 'cf') await mutations.removeCashFlow.mutateAsync(deleteConfirm.id);
+        if (deleteConfirm.type === 'expense') await financeMutations.removeExpense.mutateAsync(deleteConfirm.id);
         toast.success("Lançamento removido");
         setDeleteConfirm(null);
     } catch (e) { toast.error("Erro ao deletar."); }
   };
 
   const handleEditCashFlow = (t: any) => {
-    setEditingCfId(t.id); setCfDescription(t.description); setCfAmount(String(t.amount)); setCfType(t.type); setCfCategory(t.category); setShowCashFlowForm(true);
+    resetCashFlowForm();
+    if (t.source === 'direct-expense') {
+      const expense = (directExpenses.data || []).find(e => e.id === t.id);
+      setEditingExpenseId(t.id);
+      setCfDescription(t.description);
+      setCfAmount(String(t.amount));
+      setCfType("expense");
+      setCfCategory(t.category);
+      setCfTransactionDate(String(t.transaction_date).split('T')[0]);
+      setLogistics({
+        clientId: expense?.client_id ?? t.client_id ?? null,
+        quoteId: expense?.quote_id ?? t.quote_id ?? null,
+        deliveryMethod: (expense?.delivery_method ?? t.delivery_method ?? "") as DeliveryMethod | "",
+        courierId: expense?.courier_id ?? t.courier_id ?? null,
+      });
+    } else {
+      setEditingCfId(t.id); setCfDescription(t.description); setCfAmount(String(t.amount)); setCfType(t.type); setCfCategory(t.category);
+      setCfTransactionDate(String(t.transaction_date).split('T')[0]);
+    }
+    setShowCashFlowForm(true);
   };
 
   return (
@@ -228,10 +339,10 @@ export const DRE = () => {
                 <Button onClick={handleExportCashFlowPDF} variant="outline" className="flex-1 sm:flex-none h-12 sm:h-14 rounded-2xl font-black px-4 sm:px-8 border-slate-200 gap-2">
                   <FileDown className="w-4 h-4" /> EXPORTAR
                 </Button>
-                <Button onClick={() => setShowCashFlowForm(true)} className="flex-1 sm:flex-none h-12 sm:h-14 rounded-2xl font-black px-4 sm:px-8"><Plus className="mr-2 sm:mr-3 w-4 h-4" /> NOVO</Button>
+                <Button onClick={() => { resetCashFlowForm(); setShowCashFlowForm(true); }} className="flex-1 sm:flex-none h-12 sm:h-14 rounded-2xl font-black px-4 sm:px-8"><Plus className="mr-2 sm:mr-3 w-4 h-4" /> NOVO</Button>
               </div>
             </div>
-            <CashFlowTable transactions={filteredCashFlow} formatCurrency={formatCurrency} onEdit={handleEditCashFlow} onDelete={(id, name) => setDeleteConfirm({ id, type: 'cf', name })} />
+            <CashFlowTable transactions={filteredCashFlow} formatCurrency={formatCurrency} onEdit={handleEditCashFlow} onDelete={(id, name, source) => setDeleteConfirm({ id, type: source === 'direct-expense' ? 'expense' : 'cf', name })} />
           </motion.div>
         </TabsContent>
         <TabsContent value="investors" className="space-y-6 sm:space-y-10 outline-none">
@@ -249,7 +360,7 @@ export const DRE = () => {
         <DialogContent className="max-w-2xl rounded-3xl sm:rounded-[2.5rem] p-5 sm:p-10 border-none shadow-2xl max-h-[90vh] overflow-y-auto w-[calc(100vw-1.5rem)]">
           <DialogHeader>
             <DialogTitle className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">
-              {editingCfId ? "Editar Lançamento" : "Novo Lançamento"}
+              {editingCfId || editingExpenseId ? "Editar Lançamento" : "Novo Lançamento"}
             </DialogTitle>
           </DialogHeader>
 
@@ -311,6 +422,19 @@ export const DRE = () => {
                 className="h-12 sm:h-14 rounded-2xl border-slate-100 bg-slate-50 focus:bg-white transition-all font-bold"
               />
             </div>
+
+            {isLogistics && (
+              <LogisticsExpenseFields
+                value={logistics}
+                onChange={setLogistics}
+                clients={clients.data || []}
+                quotes={quotes.data || []}
+                couriers={couriers.data || []}
+                onCreateCourier={(name, phone) =>
+                  financeMutations.addCourier.mutateAsync({ name, phone, created_by: user?.id ?? null })
+                }
+              />
+            )}
           </div>
 
           <DialogFooter className="gap-3 mt-4">

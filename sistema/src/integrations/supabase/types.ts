@@ -384,41 +384,102 @@ export type Database = {
           },
         ]
       }
+      couriers: {
+        Row: {
+          active: boolean
+          created_at: string
+          created_by: string | null
+          id: string
+          name: string
+          phone: string
+        }
+        Insert: {
+          active?: boolean
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          name: string
+          phone: string
+        }
+        Update: {
+          active?: boolean
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          name?: string
+          phone?: string
+        }
+        Relationships: []
+      }
       direct_expenses: {
         Row: {
           amount: number
           category: string
+          client_id: string | null
+          courier_id: string | null
           created_at: string
+          delivery_method: string | null
           description: string | null
           expense_date: string
           id: string
           is_fixed: boolean | null
+          quote_id: string | null
           updated_at: string
           user_id: string
         }
         Insert: {
           amount?: number
           category: string
+          client_id?: string | null
+          courier_id?: string | null
           created_at?: string
+          delivery_method?: string | null
           description?: string | null
           expense_date?: string
           id?: string
           is_fixed?: boolean | null
+          quote_id?: string | null
           updated_at?: string
           user_id: string
         }
         Update: {
           amount?: number
           category?: string
+          client_id?: string | null
+          courier_id?: string | null
           created_at?: string
+          delivery_method?: string | null
           description?: string | null
           expense_date?: string
           id?: string
           is_fixed?: boolean | null
+          quote_id?: string | null
           updated_at?: string
           user_id?: string
         }
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: "direct_expenses_client_id_fkey"
+            columns: ["client_id"]
+            isOneToOne: false
+            referencedRelation: "clients"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "direct_expenses_courier_id_fkey"
+            columns: ["courier_id"]
+            isOneToOne: false
+            referencedRelation: "couriers"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "direct_expenses_quote_id_fkey"
+            columns: ["quote_id"]
+            isOneToOne: false
+            referencedRelation: "quotes"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       financial_categories: {
         Row: {

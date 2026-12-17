@@ -1,6 +1,13 @@
 export { supabase } from "@/integrations/supabase/client";
 import { supabase } from "@/integrations/supabase/client";
 import { syncLedgerKind } from "@/lib/quotePayments";
+import {
+  isLogisticsCategory,
+  onlyDigits,
+  validateLogisticsExpense,
+  validateNewCourier,
+  type DeliveryMethod,
+} from "@/lib/logisticsExpense";
 
 export interface AllowedEmail {
   email: string;
@@ -16,7 +23,10 @@ export type DbProductVariant = Tables<"product_variants">;
 export type DbQuote = Tables<"quotes"> & { last_follow_up?: string | null; pipeline_stage_id?: string | null };
 export type DbQuoteItem = Tables<"quote_items"> & { variant?: DbProductVariant };
 export type DbBusinessSettings = Tables<"business_settings"> & { logo_url?: string | null; nubank_pix_name?: string | null };
-export type DbExpense = Tables<"direct_expenses">;
+export type DbExpense = Tables<"direct_expenses"> & {
+  delivery_method?: DeliveryMethod | null;
+};
+export type DbCourier = Tables<"couriers">;
 export type DbProfitWithdrawal = Tables<"profit_withdrawals">;
 export type DbInvestor = Tables<"investors">;
 export type DbInvestorTransaction = Tables<"investor_transactions">;
@@ -630,10 +640,57 @@ export async function fetchExpenses(): Promise<DbExpense[]> {
 
 export async function saveExpense(expense: Partial<DbExpense>) {
   if (!expense.user_id) throw new Error("user_id is required");
+  // Despesa de logística sempre com cliente, forma de entrega e motoboy
+  // quando a forma é Motoboy (mesmas travas do banco, validadas no front).
+  if (isLogisticsCategory(expense.category)) {
+    const problem = validateLogisticsExpense({
+      clientId: expense.client_id,
+      quoteId: expense.quote_id ?? null,
+      deliveryMethod: expense.delivery_method,
+      courierId: expense.courier_id,
+    });
+    if (problem) throw new Error(problem);
+    if (expense.delivery_method !== "motoboy") expense = { ...expense, courier_id: null };
+  }
   const { error } = await supabase
     .from("direct_expenses")
     .upsert(expense as any);
   if (error) throw error;
+}
+
+// --- Motoboys (couriers) ---
+export async function fetchCouriers(): Promise<DbCourier[]> {
+  const { data, error } = await supabase
+    .from("couriers")
+    .select("*")
+    .order("name");
+  if (error) throw error;
+  return data ?? [];
+}
+
+export async function createCourier(courier: { name: string; phone: string; created_by?: string | null }): Promise<DbCourier> {
+  const problem = validateNewCourier(courier.name, courier.phone);
+  if (problem) throw new Error(problem);
+  const phone = onlyDigits(courier.phone);
+  const { data, error } = await supabase
+    .from("couriers")
+    .insert({ name: courier.name.trim(), phone, created_by: courier.created_by ?? null })
+    .select()
+    .single();
+  if (!error) return data;
+  // Telefone já cadastrado (único no banco): reativa e atualiza o nome,
+  // em vez de travar o lançamento da despesa.
+  if ((error as any).code === "23505") {
+    const { data: existing, error: updateError } = await supabase
+      .from("couriers")
+      .update({ name: courier.name.trim(), active: true })
+      .eq("phone", phone)
+      .select()
+      .single();
+    if (updateError) throw updateError;
+    return existing;
+  }
+  throw error;
 }
 
 export async function deleteExpense(id: string) {

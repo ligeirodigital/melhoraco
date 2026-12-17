@@ -15,6 +15,8 @@ import {
   fetchExpenses,
   saveExpense,
   deleteExpense,
+  fetchCouriers,
+  createCourier,
   fetchInvestors,
   saveInvestor,
   deleteInvestor,
@@ -59,6 +61,12 @@ export function useFinanceData() {
   const expenses = useQuery({
     queryKey: ["expenses", user?.id],
     queryFn: () => fetchExpenses(),
+    enabled: !!user,
+  });
+
+  const couriers = useQuery({
+    queryKey: ["couriers", user?.id],
+    queryFn: () => fetchCouriers(),
     enabled: !!user,
   });
 
@@ -126,6 +134,7 @@ export function useFinanceData() {
     financialCategories,
     withdrawals,
     expenses,
+    couriers,
     investors,
     investorTransactions,
     mutations: {
@@ -164,6 +173,14 @@ export function useFinanceData() {
           toast.success("Despesa excluída!");
         },
         onError: (err: any) => toast.error("Erro ao excluir despesa: " + err.message)
+      }),
+      addCourier: useMutation({
+        mutationFn: createCourier,
+        onSuccess: () => {
+          queryClient.invalidateQueries({ queryKey: ["couriers"] });
+          toast.success("Motoboy cadastrado!");
+        },
+        onError: (err: any) => toast.error("Erro ao cadastrar motoboy: " + err.message)
       }),
       addInvestorTransaction: useMutation({
         mutationFn: saveInvestorTransaction,

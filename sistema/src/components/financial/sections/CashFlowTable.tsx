@@ -5,12 +5,13 @@ import { ArrowUpRight, ArrowDownRight, Pencil, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { motion } from "framer-motion";
+import { deliveryMethodLabel } from "@/lib/logisticsExpense";
 
 interface CashFlowTableProps {
   transactions: Transaction[];
   formatCurrency: (val: number) => string;
   onEdit: (t: Transaction) => void;
-  onDelete: (id: string, name: string, isAutomatic: boolean) => void;
+  onDelete: (id: string, name: string, source?: string) => void;
 }
 
 export const CashFlowTable = memo(({ transactions, formatCurrency, onEdit, onDelete }: CashFlowTableProps) => {
@@ -54,6 +55,16 @@ export const CashFlowTable = memo(({ transactions, formatCurrency, onEdit, onDel
                   {t.category}
                 </span>
                 <span className="text-[10px] font-medium text-slate-400">• {new Date(t.transaction_date).toLocaleDateString("pt-BR")}</span>
+                {t.client_name && (
+                  <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-[9px] font-black uppercase tracking-wider text-emerald-700 border border-emerald-100">
+                    {t.client_name}
+                  </span>
+                )}
+                {deliveryMethodLabel(t.delivery_method) && (
+                  <span className="px-2 py-0.5 rounded-full bg-amber-50 text-[9px] font-black uppercase tracking-wider text-amber-700 border border-amber-100">
+                    {deliveryMethodLabel(t.delivery_method)}{t.courier_name ? ` · ${t.courier_name}` : ""}
+                  </span>
+                )}
                 {t.installment_number && (
                   <span className={cn(
                     "px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider border",
@@ -86,7 +97,7 @@ export const CashFlowTable = memo(({ transactions, formatCurrency, onEdit, onDel
               <Button
                 variant="ghost"
                 size="icon" aria-label="Editar lançamento"
-                disabled={t.source !== 'cashflow'}
+                disabled={t.source !== 'cashflow' && t.source !== 'direct-expense'}
                 onClick={() => onEdit(t)}
                 className="h-11 w-11 sm:h-9 sm:w-9 rounded-xl hover:bg-slate-100"
               >
@@ -95,8 +106,8 @@ export const CashFlowTable = memo(({ transactions, formatCurrency, onEdit, onDel
               <Button
                 variant="ghost"
                 size="icon" aria-label="Excluir lançamento"
-                disabled={t.source !== 'cashflow'}
-                onClick={() => onDelete(t.id, t.description, t.source !== 'cashflow')}
+                disabled={t.source !== 'cashflow' && t.source !== 'direct-expense'}
+                onClick={() => onDelete(t.id, t.description, t.source)}
                 className="h-11 w-11 sm:h-9 sm:w-9 rounded-xl hover:bg-rose-50 text-slate-400 hover:text-rose-600"
               >
                 <Trash2 className="w-4 h-4" />
