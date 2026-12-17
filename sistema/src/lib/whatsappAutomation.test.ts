@@ -26,6 +26,7 @@ import {
   fillTemplate,
   firstName,
   isStopRequest,
+  leadReactivation,
   matchesKeywords,
   withinSendingHours,
   parseSizedHouse,
@@ -379,5 +380,28 @@ describe("pós-venda em 3 mensagens", () => {
     expect(_render(2, s, "Anna", null, null)).toBeNull();
     expect(_render(1, s, "Anna", "", null)).toBeNull();
     expect(_render(3, s, "❤️", null, null)).toBe("Oi! Foto?");
+  });
+});
+
+describe("leadReactivation (contato antigo que volta)", () => {
+  const stopped = (stop_reason: string) => ({ stopped_at: hoursAgo(24 * 20), stop_reason });
+  it("reativa quem parou por idade/pedido/orçamento e manda a abertura", () => {
+    for (const reason of ["mais de 14 dias", "pedido aprovado", "orçamento recusado"]) {
+      expect(leadReactivation(stopped(reason), null, now)).toEqual({ reactivate: true, sendOpening: true });
+    }
+  });
+  it("não reativa opt-out nem pausa do atendente", () => {
+    for (const reason of ["cliente pediu para parar", "cliente não quer", "pausado pelo atendente"]) {
+      expect(leadReactivation(stopped(reason), null, now).reactivate).toBe(false);
+    }
+  });
+  it("anti-spam: abertura há menos de 24h reativa sem repetir a mensagem pronta", () => {
+    expect(leadReactivation(stopped("mais de 14 dias"), hoursAgo(2), now))
+      .toEqual({ reactivate: true, sendOpening: false });
+    expect(leadReactivation(stopped("mais de 14 dias"), hoursAgo(25), now))
+      .toEqual({ reactivate: true, sendOpening: true });
+  });
+  it("lead ativo não entra na regra", () => {
+    expect(leadReactivation({ stopped_at: null, stop_reason: null }, null, now).reactivate).toBe(false);
   });
 });
