@@ -1,4 +1,4 @@
-// Lucro real por pedido (só admin): venda − material − taxa do cartão − parte do anúncio do mês.
+// Lucro real por pedido (só admin): venda − material − taxa do cartão − anúncio − custo de entrega.
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -13,9 +13,11 @@ import { toErrorMessage } from "@/lib/reportError";
 interface ProfitOrder {
   id: string; client: string | null; origin: string | null; sold_on: string; payment: string;
   revenue: number; material: number; fee: number; ads: number; profit: number;
+  delivery?: number; delivery_cost?: number;
 }
 interface Profit {
   month: string; ad_spend: number; sales: number; revenue: number; material: number; fees: number; profit: number;
+  delivery?: number; delivery_cost?: number; delivery_unlinked?: number;
   settings: { card_fee_1x: number; card_fee_2x: number; card_fee_3x: number };
   orders: ProfitOrder[];
 }
@@ -81,6 +83,7 @@ export function ProfitCard() {
     { label: "Material", value: `− ${brl(p.material)}` },
     { label: "Taxas do cartão", value: `− ${brl(p.fees)}` },
     { label: "Anúncio", value: `− ${brl(p.ad_spend)}`, sub: p.sales ? `${brl(p.ad_spend / p.sales)} por venda` : undefined },
+    { label: "Entrega", value: `− ${brl((p.delivery || 0) + (p.delivery_cost || 0))}` },
   ] : [];
 
   return (
@@ -90,7 +93,7 @@ export function ProfitCard() {
           <Coins className="w-5 h-5 text-emerald-600" />
           <div>
             <div className="text-xs font-bold uppercase tracking-widest text-muted-foreground">Lucro real</div>
-            <div className="text-sm text-muted-foreground">Venda − material − taxa do cartão − anúncio</div>
+            <div className="text-sm text-muted-foreground">Venda − material − taxa do cartão − anúncio − entrega</div>
           </div>
         </div>
         <div className="flex items-center gap-1">
@@ -123,7 +126,7 @@ export function ProfitCard() {
         <div className="h-24 rounded-xl bg-slate-50 animate-pulse" />
       ) : (
         <>
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+          <div className="grid grid-cols-2 sm:grid-cols-6 gap-2">
             {tiles.map((t) => (
               <div key={t.label} className="rounded-2xl bg-slate-50 p-3">
                 <div className="text-xs text-muted-foreground">{t.label}</div>
@@ -148,6 +151,7 @@ export function ProfitCard() {
                     <th className="py-2 px-2 font-bold text-right">Material</th>
                     <th className="py-2 px-2 font-bold text-right">Taxa</th>
                     <th className="py-2 px-2 font-bold text-right">Anúncio</th>
+                    <th className="py-2 px-2 font-bold text-right">Taxa de entrega</th>
                     <th className="py-2 pl-2 font-bold text-right">Lucro</th>
                   </tr>
                 </thead>
@@ -164,12 +168,18 @@ export function ProfitCard() {
                       <td className="py-2 px-2 text-right tabular-nums text-muted-foreground">{brl(o.material)}</td>
                       <td className="py-2 px-2 text-right tabular-nums text-muted-foreground">{brl(o.fee)}</td>
                       <td className="py-2 px-2 text-right tabular-nums text-muted-foreground">{brl(o.ads)}</td>
+                      <td className="py-2 px-2 text-right tabular-nums text-muted-foreground">
+                        {(o.delivery || 0) + (o.delivery_cost || 0) > 0 ? `− ${brl((o.delivery || 0) + (o.delivery_cost || 0))}` : "—"}
+                      </td>
                       <td className={cn("py-2 pl-2 text-right tabular-nums font-bold", o.profit < 0 && "text-red-600")}>{brl(o.profit)}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
-              <p className="pt-2 text-xs text-muted-foreground">O anúncio do mês é dividido igualmente entre as vendas. Frete e instalação pagos a terceiros não entram.</p>
+              <p className="pt-2 text-xs text-muted-foreground">O anúncio do mês é dividido igualmente entre as vendas. A taxa de entrega é o custo lançado na despesa de logística do pedido.</p>
+              {(p.delivery_unlinked || 0) > 0 && (
+                <p className="pt-1 text-xs text-muted-foreground">Logística sem pedido no mês: {brl(p.delivery_unlinked || 0)} (não entra no lucro por pedido)</p>
+              )}
             </div>
           )}
         </>
