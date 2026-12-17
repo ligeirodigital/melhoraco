@@ -38,7 +38,9 @@ describe("página e mensagem do motoboy", () => {
   });
 
   it("telefone para ligar/WhatsApp com 55 e formatado na tela", () => {
-    expect(phoneWithCountry("8591887833")).toBe("558591887833");
+    expect(phoneWithCountry("8591887833")).toBe("5585991887833"); // celular antigo sem o 9
+    expect(phoneWithCountry("8532221234")).toBe("558532221234"); // fixo fica igual
+    expect(formatPhone("8591887833")).toBe("(85) 99188-7833");
     expect(phoneWithCountry("5585991887833")).toBe("5585991887833");
     expect(phoneWithCountry("123")).toBeNull();
     expect(formatPhone("85991887833")).toBe("(85) 99188-7833");

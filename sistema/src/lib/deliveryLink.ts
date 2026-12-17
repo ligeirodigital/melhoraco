@@ -27,17 +27,26 @@ const brl = (v: number) => v.toLocaleString("pt-BR", { style: "currency", curren
 export const mapsUrl = (address: string) =>
   `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address.trim())}`;
 
-/** Telefone com DDI 55 para tel:/wa.me (cadastros vêm com ou sem 55). Número curto demais → null. */
+/**
+ * Telefone nacional (DDD + número), sem 55. Cadastros antigos de celular vêm sem o 9 na frente
+ * ("(85) 9188-7833"): ganham o 9, como no checkout da InfinitePay. Fixo (2 a 5 depois do DDD) fica como está.
+ */
+function nationalPhone(raw: string | null | undefined): string {
+  let d = String(raw ?? "").replace(/\D/g, "");
+  if (d.startsWith("55") && d.length >= 12) d = d.slice(2);
+  if (d.length === 10 && /[6-9]/.test(d[2])) d = `${d.slice(0, 2)}9${d.slice(2)}`;
+  return d;
+}
+
+/** Telefone com DDI 55 para tel:/wa.me. Número curto demais → null. */
 export function phoneWithCountry(raw: string | null | undefined): string | null {
-  const d = String(raw ?? "").replace(/\D/g, "");
-  if (d.length < 10) return null;
-  return d.startsWith("55") && d.length >= 12 ? d : `55${d}`;
+  const d = nationalPhone(raw);
+  return d.length === 10 || d.length === 11 ? `55${d}` : null;
 }
 
 /** (85) 99999-9999 para mostrar na tela. */
 export function formatPhone(raw: string | null | undefined): string | null {
-  let d = String(raw ?? "").replace(/\D/g, "");
-  if (d.startsWith("55") && d.length >= 12) d = d.slice(2);
+  const d = nationalPhone(raw);
   if (d.length === 11) return `(${d.slice(0, 2)}) ${d.slice(2, 7)}-${d.slice(7)}`;
   if (d.length === 10) return `(${d.slice(0, 2)}) ${d.slice(2, 6)}-${d.slice(6)}`;
   return d || null;
