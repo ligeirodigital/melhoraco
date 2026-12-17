@@ -4,7 +4,7 @@
 import postgres from "npm:postgres@3.4.4";
 import {
   adInfo, brlShort, brlToNumber, cardClosingMessage, detectInstallChoice, detectPayChoice, detectSizeUpgrade, digitItems, INSTALL_FEE, fillFaqAnswer, fillTemplate, firstName,
-  isRestartRequest, isStopRequest, matchesKeywords, matchFaq, parseHouseNumber, pixLinkClosingMessage, QUOTE_MARKER, quoteValues,
+  isRestartRequest, isStopRequest, leadReactivation, matchesKeywords, matchFaq, parseHouseNumber, pixLinkClosingMessage, QUOTE_MARKER, quoteValues,
   houseNumberInSentence, parseAiAnswer, parseSizedHouse, withCheckoutLink, detectWantsToClose, referralCandidates, referralLine, renderDeposit, renderHousesQuote, renderInstallQuote, renderSizeQuote, withUpsell,
   type AutomationSettings,
 } from "../_shared/whatsappAutomation.ts";
@@ -258,14 +258,35 @@ async function handleInbound(phone: string, pushName: string | null, text: strin
   const [settings] = await sql`select * from melhoraco.whatsapp_automation where id = 1` as unknown as AutomationSettings[];
   if (!settings) return;
 
-  const [lead] = await sql`select * from melhoraco.whatsapp_leads where contact_phone = ${phone}`;
+  let [lead] = await sql`select * from melhoraco.whatsapp_leads where contact_phone = ${phone}`;
   if (lead) {
     if (lead.stopped_at) {
       // Disse que não ia querer e agora mandou "QUERO": atendimento recomeça do início.
       if (["cliente não quer", "cliente pediu para parar"].includes(lead.stop_reason) && isRestartRequest(text)) {
         await restartLead(lead, phone, pushName, settings);
+        return;
       }
-      return;
+      // Contato antigo que o robô só tinha parado de acompanhar (mais de 14 dias,
+      // pedido aprovado, orçamento recusado) voltou a falar: reativa e responde na
+      // hora, igual lead novo. Opt-out e pausa do atendente continuam respeitados.
+      const [lastOpening] = await sql`
+        select max(sent_at) as at from melhoraco.whatsapp_messages
+        where contact_phone = ${phone} and direction = 'out'
+          and raw->>'automation' in ('auto_reply', 'opening_media', 'catchup_hold')`;
+      const decision = leadReactivation(lead, lastOpening?.at ? new Date(lastOpening.at).toISOString() : null);
+      if (!decision.reactivate) return;
+      const claimed = await sql`
+        update melhoraco.whatsapp_leads set stopped_at = null, stop_reason = null,
+          followup_step = 0, followup_seq = null, followup_last_at = null
+        where contact_phone = ${phone} and stopped_at is not null returning *`;
+      if (!claimed.length) return; // outra entrega do mesmo evento já reativou
+      if (decision.sendOpening && settings.auto_reply_enabled) {
+        await sendOpening(phone, pushName ?? lead.contact_name ?? null, settings);
+        return;
+      }
+      // Abertura recente (anti-spam): reativado, a mensagem segue o fluxo normal
+      // (orçamento/FAQ/IA) em vez de repetir a mensagem pronta.
+      lead = claimed[0];
     }
     if (isStopRequest(text)) {
       await sql`update melhoraco.whatsapp_leads set stopped_at = now(), stop_reason = 'cliente pediu para parar' where contact_phone = ${phone}`;
@@ -731,7 +752,7 @@ async function hasCepOnlyAddress(quoteId: string): Promise<boolean> {
 
 /** Depois do orçamento: se o CEP anotado é de fora de Fortaleza e região, já cota o frete (PAC/Sedex). */
 async function followShipping(phone: string) {
-  const [lead] = await sql`select * from melhoraco.whatsapp_leads where contact_phone = ${phone}`;
+  let [lead] = await sql`select * from melhoraco.whatsapp_leads where contact_phone = ${phone}`;
   if (!lead?.quote_id || lead.shipping_quote || !(lead.houses ?? []).length) return;
   const [q] = await sql`select delivery_address from melhoraco.quotes where id = ${lead.quote_id}`;
   const cep = parseCep(q?.delivery_address ?? null);

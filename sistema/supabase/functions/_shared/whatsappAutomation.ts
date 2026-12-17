@@ -140,6 +140,33 @@ export function isStopRequest(text: string | null | undefined): boolean {
     /(nao (tenho|tenho mais) interesse|nao quero mais|para de (me )?mandar|nao me mande)/.test(t);
 }
 
+/** Motivos de parada que NÃO são opt-out: o robô só parou de acompanhar. */
+export const REACTIVATABLE_STOP_REASONS = ["mais de 14 dias", "pedido aprovado", "orçamento recusado"] as const;
+
+/** Janela anti-spam: não repetir a mensagem pronta se ela saiu há menos disto. */
+export const REACTIVATION_OPENING_COOLDOWN_HOURS = 24;
+
+/**
+ * Contato antigo/parado que volta a mandar mensagem deve ser reativado e receber a
+ * mensagem pronta na hora, igual lead novo — exceto quem pediu para parar, disse que
+ * não quer ou foi pausado pelo atendente (esses seguem as regras próprias).
+ * `lastOpeningAt`: última mensagem pronta/abertura enviada; dentro da janela
+ * anti-spam reativa sem repetir a abertura (a conversa segue pelo fluxo normal).
+ */
+export function leadReactivation(
+  lead: { stopped_at: string | null; stop_reason?: string | null },
+  lastOpeningAt: string | null,
+  now = new Date(),
+): { reactivate: boolean; sendOpening: boolean } {
+  if (!lead.stopped_at) return { reactivate: false, sendOpening: false };
+  if (!(REACTIVATABLE_STOP_REASONS as readonly string[]).includes(lead.stop_reason ?? "")) {
+    return { reactivate: false, sendOpening: false };
+  }
+  const recent = !!lastOpeningAt &&
+    now.getTime() - Date.parse(lastOpeningAt) < REACTIVATION_OPENING_COOLDOWN_HOURS * 3_600_000;
+  return { reactivate: true, sendOpening: !recent };
+}
+
 /** "Quero" de quem tinha dito que não ia querer: recomeça o atendimento do início. */
 export function isRestartRequest(text: string | null | undefined): boolean {
   const t = strip(text ?? "").trim().replace(/[!.\s]+$/g, "");

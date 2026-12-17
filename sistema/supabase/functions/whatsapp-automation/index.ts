@@ -89,7 +89,11 @@ Deno.serve(async (req) => {
                          when s.status = 'recusado' then 'orçamento recusado' else 'mais de 14 dias' end
     from s
     where l.contact_phone = s.contact_phone
-      and (s.status in ('aprovado', 'recusado') or s.created_at < now() - interval '14 days')`;
+      and (s.status in ('aprovado', 'recusado') or s.created_at < now() - interval '14 days')
+      -- Quem voltou a falar há menos de 14 dias foi reativado pelo webhook: não re-parar.
+      and not exists (select 1 from melhoraco.whatsapp_messages m
+                      where m.contact_phone = l.contact_phone and m.direction = 'in'
+                        and m.sent_at > now() - interval '14 days')`;
 
   const leads = await sql`
     select l.contact_phone, l.contact_name, l.followup_seq, l.followup_step, l.followup_last_at, l.quote_id,
