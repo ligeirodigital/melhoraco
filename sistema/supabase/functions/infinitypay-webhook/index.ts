@@ -7,6 +7,7 @@ import {
   logPaymentEvent,
   validateWebhookConsistency,
 } from "../_shared/infinitypay.ts";
+import { isMotoboyOrderNsu } from "../_shared/motoboy.ts";
 
 // ---------- Autenticidade do webhook ----------
 // A InfinitePay NÃO assina o corpo do webhook (não há HMAC nem header de
@@ -195,6 +196,90 @@ async function handleInstallments(supabase: any, p: {
   return jsonResponse({ ok: true, status: "installments_paid", count: open.length });
 }
 
+/**
+ * Cobrança do motoboy na porta (order_nsu …-M<centavos já recebidos>, provedor infinitypay_motoboy).
+ * Reconsulta a InfinitePay SEMPRE antes de baixar (sem handle ou sem resposta paga = recusa) e confere o valor.
+ * A baixa (quote_payments method 'pix_motoboy' + quitação) é atômica em melhoraco.record_motoboy_payment,
+ * que trava a cobrança: webhook repetido não lança duas vezes.
+ */
+async function handleMotoboy(supabase: any, p: {
+  orderNsu: string; amountReais: number | null; paidAmountReais: number | null; invoiceSlug: string | null;
+  transactionNsu: string | null; captureMethod: string | null; receiptUrl: string | null; payload: any;
+}) {
+  const { data: tx } = await supabase
+    .from("payment_transactions")
+    .select("id, quote_id, amount, status, metadata")
+    .eq("order_nsu", p.orderNsu)
+    .eq("provider", "infinitypay_motoboy")
+    .in("status", ["pending", "paid"])
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (!tx) {
+    await logPaymentEvent(supabase, null, "webhook_received_orphan", "webhook", p.payload);
+    return jsonResponse({ ok: false, error: "motoboy_charge_not_found" }, 404);
+  }
+  await logPaymentEvent(supabase, tx.quote_id, "webhook_received", "webhook", p.payload);
+  if (tx.status === "paid") return jsonResponse({ ok: true, status: "already_paid" });
+
+  const rawStatus = String(p.payload?.status ?? p.payload?.payment_status ?? p.payload?.event ?? "").toLowerCase();
+  if (["refused", "failed", "declined", "denied", "canceled", "cancelled", "rejected", "expired", "error"].some((k) => rawStatus.includes(k))) {
+    // Recusa no checkout do motoboy: só a cobrança muda; o pedido segue como estava (o motoboy gera outro QR).
+    await supabase.from("payment_transactions").update({ status: "refused" }).eq("id", tx.id).eq("status", "pending");
+    await logPaymentEvent(supabase, tx.quote_id, "payment_refused", "webhook", { rawStatus, kind: "motoboy", payload: p.payload });
+    return jsonResponse({ ok: true, status: "refused" });
+  }
+
+  const check = validateWebhookConsistency(
+    { amount: Number(tx.amount), invoice_slug: null },
+    { amount: p.amountReais, paidAmount: p.paidAmountReais, invoiceSlug: p.invoiceSlug },
+  );
+  if (!check.ok) {
+    await logPaymentEvent(supabase, tx.quote_id, "webhook_rejected", "webhook", { reason: check.reason, kind: "motoboy", payload: p.payload });
+    return jsonResponse({ ok: false, error: check.reason }, 409);
+  }
+
+  const handle = tx.metadata?.handle as string | undefined;
+  if (!handle) {
+    await logPaymentEvent(supabase, tx.quote_id, "webhook_verification_failed", "webhook", { reason: "sem_handle", kind: "motoboy", payload: p.payload });
+    return jsonResponse({ ok: false, error: "verification_failed" }, 401);
+  }
+  const verify = await verifyWithInfinityPay({ handle, orderNsu: p.orderNsu, transactionNsu: p.transactionNsu, invoiceSlug: p.invoiceSlug });
+  if (!verify.ok || !verify.paid) {
+    await logPaymentEvent(supabase, tx.quote_id, "webhook_verification_failed", "webhook", {
+      reason: verify.reason ?? "not_paid_upstream", upstream: verify.raw, kind: "motoboy", payload: p.payload,
+    });
+    return jsonResponse({ ok: false, error: "verification_failed" }, 401);
+  }
+  // Valor do pedido na InfinitePay (amount); paid_amount pode ter juros do cartão parcelado.
+  const upstreamAmount = verify.orderAmount ?? verify.paidAmount;
+  if (upstreamAmount != null && Math.abs(upstreamAmount - Number(tx.amount)) > 0.01) {
+    await logPaymentEvent(supabase, tx.quote_id, "webhook_amount_mismatch", "webhook", {
+      expected: tx.amount, upstream: upstreamAmount, kind: "motoboy", payload: p.payload,
+    });
+    return jsonResponse({ ok: false, error: "amount_mismatch_upstream" }, 409);
+  }
+
+  const { data: result, error } = await supabase.rpc("record_motoboy_payment", {
+    p_tx: tx.id,
+    p_transaction_nsu: p.transactionNsu,
+    p_invoice_slug: p.invoiceSlug,
+    p_capture_method: p.captureMethod,
+    p_receipt_url: p.receiptUrl,
+    p_raw: p.payload,
+  });
+  if (error) {
+    await logPaymentEvent(supabase, tx.quote_id, "webhook_error", "webhook", { reason: error.message, kind: "motoboy" });
+    return jsonResponse({ ok: false, error: "record_failed" }, 500);
+  }
+  if (result?.status !== "already_paid") {
+    await logPaymentEvent(supabase, tx.quote_id, result?.status === "paid" ? "payment_confirmed" : "balance_partial", "webhook", {
+      amount: tx.amount, transactionNsu: p.transactionNsu, kind: "motoboy", method: "pix_motoboy",
+    });
+  }
+  return jsonResponse({ ok: true, status: result?.status ?? "paid", channel: "motoboy" });
+}
+
 serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
 
@@ -249,6 +334,13 @@ serve(async (req) => {
 
     if (!orderNsu) {
       return jsonResponse({ error: "order_nsu ausente" }, 400);
+    }
+
+    // Cobrança do motoboy na entrega (order_nsu …-M<centavos>): baixa como pix_motoboy.
+    if (isMotoboyOrderNsu(orderNsu)) {
+      return await handleMotoboy(supabase, {
+        orderNsu, amountReais, paidAmountReais, invoiceSlug, transactionNsu, captureMethod, receiptUrl, payload,
+      });
     }
 
     // Parcelas do boleto pagas pela página /parcelas (order_nsu …-P<id>).

@@ -6,11 +6,14 @@ import {
   generateOrderNsu,
   logPaymentEvent,
 } from "../_shared/infinitypay.ts";
+import { DELIVERY_TOKEN_RE, motoboyBalance, motoboyOrderNsu } from "../_shared/motoboy.ts";
 
 interface CreateLinkBody {
   quoteId: string;
   /** "sinal" = link de 50% do total (o resto é pago na entrega). "parcelas" = parcelas do boleto em aberto. */
-  kind?: "total" | "sinal" | "parcelas";
+  kind?: "total" | "sinal" | "parcelas" | "motoboy";
+  /** Motoboy: token do link /entrega/<token> (o pedido e o valor saem do banco, nunca do navegador). */
+  deliveryToken?: string;
   /** Parcelas: código curto do pedido (página pública /parcelas/<código>) e as parcelas escolhidas. */
   payCode?: string;
   receivableIds?: string[];
@@ -147,6 +150,142 @@ async function createInstallmentsLink(supabase: any, body: CreateLinkBody, supab
   return jsonResponse({ url: checkoutUrl, checkout_url: checkoutUrl, amount });
 }
 
+/**
+ * Cobrança do motoboy na porta (/entrega/<token>): checkout da InfinitePay só do saldo do pedido.
+ * Idempotente: o mesmo saldo reaproveita a cobrança pendente (identificador …-M<centavos já recebidos>).
+ * Não mexe no valor esperado do pagamento total nem nos links do cliente (provedor próprio).
+ */
+async function createMotoboyLink(supabase: any, body: CreateLinkBody, supabaseUrl: string) {
+  const token = String(body.deliveryToken ?? "");
+  if (!DELIVERY_TOKEN_RE.test(token)) return jsonResponse({ error: "Link do motoboy inválido" }, 400);
+
+  const { data: link } = await supabase
+    .from("delivery_links")
+    .select("quote_id, revoked_at, expires_at")
+    .eq("token", token)
+    .maybeSingle();
+  if (!link) return jsonResponse({ error: "Link do motoboy não encontrado" }, 404);
+  if (link.revoked_at) return jsonResponse({ error: "Link do motoboy revogado", status: "revoked" }, 410);
+  if (Date.parse(link.expires_at) <= Date.now()) return jsonResponse({ error: "Link do motoboy expirado", status: "expired" }, 410);
+
+  const quoteId = link.quote_id as string;
+  const { data: quote } = await supabase
+    .from("quotes")
+    .select("id, user_id, order_nsu, payment_status, clients:client_id ( name, phone )")
+    .eq("id", quoteId)
+    .maybeSingle();
+  if (!quote) return jsonResponse({ error: "Pedido não encontrado" }, 404);
+  if (quote.payment_status === "paid") return jsonResponse({ error: "Este pedido já está pago", status: "paid" }, 409);
+
+  const [{ data: dbTotal, error: totalErr }, { data: dbReceived }] = await Promise.all([
+    supabase.rpc("quote_total", { p_quote: quoteId }),
+    supabase.rpc("quote_received", { p_quote: quoteId }),
+  ]);
+  if (totalErr) return jsonResponse({ error: "Não foi possível calcular o total" }, 500);
+  const received = Math.round(Math.max(0, Number(dbReceived) || 0) * 100) / 100;
+  const amount = motoboyBalance(Number(dbTotal) || 0, received);
+  if (amount <= 0) return jsonResponse({ error: "Este pedido já está quitado", status: "paid" }, 409);
+
+  let orderNsu = quote.order_nsu as string | null;
+  if (!orderNsu) {
+    orderNsu = generateOrderNsu(quote.id);
+    await supabase.from("quotes").update({ order_nsu: orderNsu }).eq("id", quote.id);
+  }
+  const linkNsu = motoboyOrderNsu(orderNsu, received);
+
+  // Já existe cobrança pendente deste saldo: devolve a mesma (sem criar outra na InfinitePay).
+  const pending = async () => {
+    const { data } = await supabase
+      .from("payment_transactions")
+      .select("id, amount, checkout_url, payment_link")
+      .eq("provider", "infinitypay_motoboy")
+      .eq("order_nsu", linkNsu)
+      .eq("status", "pending")
+      .maybeSingle();
+    return data && Math.abs(Number(data.amount) - amount) < 0.01 ? data : null;
+  };
+  const existing = await pending();
+  if (existing) {
+    return jsonResponse({ checkout_url: existing.checkout_url || existing.payment_link, amount, reused: true });
+  }
+
+  const { data: bs } = await supabase
+    .from("business_settings")
+    .select("infinitypay_handle")
+    .eq("user_id", quote.user_id)
+    .maybeSingle();
+  const cleanHandle = String(bs?.infinitypay_handle || "").trim().replace(/^[@$]+/, "");
+  if (!cleanHandle) return jsonResponse({ error: "handle da InfinityPay não configurado" }, 400);
+
+  const webhookToken = Deno.env.get("MELHORACO_INFINITYPAY_WEBHOOK_TOKEN") ?? "";
+  const webhookUrl =
+    `${supabaseUrl}/functions/v1/melhoraco-infinitypay-webhook` +
+    (webhookToken ? `?token=${encodeURIComponent(webhookToken)}` : "");
+  const client = quote.clients || {};
+  const payload: Record<string, unknown> = {
+    handle: cleanHandle,
+    order_nsu: linkNsu,
+    // Quem paga é o cliente (escaneou o QR): volta para a página de pedido, não para a do motoboy.
+    redirect_url: `${appBase(body.redirectUrl)}/pedido/${quoteId}/sucesso`,
+    webhook_url: webhookUrl,
+    items: [{ quantity: 1, price: Math.round(amount * 100), description: "Pagamento na entrega - Melhoraço" }],
+    customer: { name: client.name || "Cliente", phone_number: checkoutPhone(client.phone) },
+  };
+  const call = async () => {
+    const res = await fetch("https://api.checkout.infinitepay.io/links", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    return { res, json: await res.json().catch(() => ({})) };
+  };
+  let { res, json } = await call();
+  if (res.status === 422 && json?.errors?.customer) {
+    delete payload.customer;
+    ({ res, json } = await call());
+  }
+  if (!res.ok) {
+    await logPaymentEvent(supabase, quoteId, "checkout_failed", "create_link", { status: res.status, details: json, kind: "motoboy" });
+    return jsonResponse({ error: "Falha ao gerar link InfinityPay", status: res.status }, 502);
+  }
+  const checkoutUrl: string =
+    json?.url || json?.checkout_url || json?.data?.url ||
+    (json?.slug ? `https://checkout.infinitepay.io/${cleanHandle}/${json.slug}` : "");
+  if (!checkoutUrl) return jsonResponse({ error: "Resposta InfinityPay sem URL" }, 502);
+  const invoiceSlug: string | null = json?.slug || json?.invoice_slug || json?.data?.slug || null;
+
+  // Cobrança do motoboy de um saldo antigo deixa de valer.
+  await supabase
+    .from("payment_transactions")
+    .update({ status: "replaced" })
+    .eq("quote_id", quoteId)
+    .eq("provider", "infinitypay_motoboy")
+    .eq("status", "pending")
+    .neq("order_nsu", linkNsu);
+
+  const { error: insErr } = await supabase.from("payment_transactions").insert({
+    user_id: quote.user_id,
+    quote_id: quoteId,
+    provider: "infinitypay_motoboy",
+    external_id: linkNsu,
+    order_nsu: linkNsu,
+    invoice_slug: invoiceSlug,
+    amount,
+    status: "pending",
+    payment_link: checkoutUrl,
+    checkout_url: checkoutUrl,
+    metadata: { handle: cleanHandle, mode: "api_links", kind: "motoboy", received, response: json },
+  });
+  if (insErr) {
+    // Dois toques ao mesmo tempo: o índice único deixa só uma cobrança; devolve a que ficou.
+    const winner = await pending();
+    if (winner) return jsonResponse({ checkout_url: winner.checkout_url || winner.payment_link, amount, reused: true });
+    return jsonResponse({ error: "Não foi possível salvar a cobrança" }, 500);
+  }
+  await logPaymentEvent(supabase, quoteId, "checkout_created", "create_link", { amount, kind: "motoboy", orderNsu: linkNsu, invoiceSlug });
+  return jsonResponse({ checkout_url: checkoutUrl, amount, reused: false });
+}
+
 serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
 
@@ -157,6 +296,7 @@ serve(async (req) => {
   try {
     const body = (await req.json()) as CreateLinkBody;
     if (body.kind === "parcelas") return await createInstallmentsLink(supabase, body, supabaseUrl);
+    if (body.kind === "motoboy") return await createMotoboyLink(supabase, body, supabaseUrl);
     const { quoteId, handle, redirectUrl, sandbox } = body;
     const isDeposit = body.kind === "sinal";
 
