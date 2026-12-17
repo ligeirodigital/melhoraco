@@ -4,8 +4,14 @@
 //     comentário num post → se tiver intenção de compra, responde em público e manda 1 mensagem no Direct;
 //     mensagem no Direct → guarda na caixa de conversas (contact_phone 'ig:<id>') e o robô faz o orçamento
 //     com o link da página (mesmos textos e preços do WhatsApp).
-//   POST ?refresh=1 com x-cron-secret (pg_cron semanal) → renova o token de 60 dias.
+//   POST ?refresh=1 com x-cron-secret (pg_cron semanal) → renova o token de 60 dias (só no modo login do Instagram).
+//   POST ?subscribe=1 com x-cron-secret → inscreve a Página no app (modo login unificado; faz uma vez).
 // Chaves em melhoraco.app_secrets: instagram_access_token, instagram_app_secret, instagram_verify_token.
+// Dois modos:
+//   - login do Instagram (padrão): token do Instagram, graph.instagram.com, envia em me/messages.
+//   - login unificado (app novo da Meta, via Facebook): com a chave instagram_page_id preenchida,
+//     instagram_access_token é o token do usuário do sistema (não expira); a função pega o token da
+//     Página com ele e usa graph.facebook.com, enviando em <page_id>/messages.
 // deno-lint-ignore-file no-explicit-any
 /* eslint-disable @typescript-eslint/no-explicit-any -- cliente postgres.js e payloads da Meta sem tipos */
 import postgres from "npm:postgres@3.4.4";
@@ -16,7 +22,8 @@ import {
 } from "../_shared/whatsappAutomation.ts";
 
 const sql = postgres(Deno.env.get("SUPABASE_DB_URL")!, { max: 1, prepare: false });
-const GRAPH = "https://graph.instagram.com/v25.0";
+const IG_GRAPH = "https://graph.instagram.com/v25.0";
+const FB_GRAPH = "https://graph.facebook.com/v25.0";
 const ADMIN_ROLE = "admin";
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "Content-Type": "application/json" } });
 
@@ -33,10 +40,28 @@ async function validSignature(raw: string, header: string | null): Promise<boole
   return diff === 0;
 }
 
-async function graph(path: string, body: Record<string, unknown>) {
+let pageTokenCache: { token: string; at: number } | null = null;
+
+/** Endereço, token e caminho de envio conforme o modo (login do Instagram ou login unificado). */
+async function igApi(): Promise<{ base: string; token: string | null; sendPath: string; pageId: string | null }> {
   const token = await appSecret(sql, "instagram_access_token");
+  const pageId = await appSecret(sql, "instagram_page_id");
+  if (!pageId) return { base: IG_GRAPH, token, sendPath: "me/messages", pageId: null };
+  if (!token) return { base: FB_GRAPH, token: null, sendPath: `${pageId}/messages`, pageId };
+  if (!pageTokenCache || Date.now() - pageTokenCache.at > 3600_000) {
+    const r = await fetch(`${FB_GRAPH}/${pageId}?fields=access_token`, { headers: { Authorization: `Bearer ${token}` } }).catch(() => null);
+    const out = await r?.json().catch(() => ({}));
+    if (out?.access_token) pageTokenCache = { token: out.access_token, at: Date.now() };
+    else console.error("ig-page-token", JSON.stringify(out?.error ?? out ?? "sem resposta"));
+  }
+  return { base: FB_GRAPH, token: pageTokenCache?.token ?? null, sendPath: `${pageId}/messages`, pageId };
+}
+
+async function graph(path: string, body: Record<string, unknown>) {
+  const api = await igApi();
+  const token = api.token;
   if (!token) return { ok: false, out: { error: { message: "sem token do Instagram" } } };
-  const res = await fetch(`${GRAPH}/${path}`, {
+  const res = await fetch(`${api.base}/${path === "me/messages" ? api.sendPath : path}`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
     body: JSON.stringify(body),
@@ -197,9 +222,9 @@ async function handleDm(ownId: string, ev: any, settings: any) {
   let [thread] = await sql`select * from melhoraco.instagram_threads where igsid = ${igsid}`;
   if (!thread) {
     let username: string | null = null;
-    const token = await appSecret(sql, "instagram_access_token");
-    if (token) {
-      const r = await fetch(`${GRAPH}/${igsid}?fields=username,name`, { headers: { Authorization: `Bearer ${token}` } }).catch(() => null);
+    const api = await igApi();
+    if (api.token) {
+      const r = await fetch(`${api.base}/${igsid}?fields=username,name`, { headers: { Authorization: `Bearer ${api.token}` } }).catch(() => null);
       const p = await r?.json().catch(() => ({}));
       username = p?.username ?? null;
     }
@@ -251,6 +276,7 @@ async function handleDm(ownId: string, ev: any, settings: any) {
 
 // ---------------------------------------------------------------- entrada
 async function refreshToken() {
+  if (await appSecret(sql, "instagram_page_id")) return json({ ok: true, skipped: "login unificado: token do usuário do sistema não expira" });
   const token = await appSecret(sql, "instagram_access_token");
   if (!token) return json({ ok: true, skipped: "sem token" });
   const res = await fetch(`https://graph.instagram.com/refresh_access_token?grant_type=ig_refresh_token&access_token=${encodeURIComponent(token)}`);
@@ -275,6 +301,17 @@ Deno.serve(async (req) => {
     const expected = await appSecret(sql, "automation_cron_secret");
     if (!expected || req.headers.get("x-cron-secret") !== expected) return json({ error: "forbidden" }, 403);
     return await refreshToken();
+  }
+  if (url.searchParams.get("subscribe") === "1") {
+    const expected = await appSecret(sql, "automation_cron_secret");
+    if (!expected || req.headers.get("x-cron-secret") !== expected) return json({ error: "forbidden" }, 403);
+    const api = await igApi();
+    if (!api.pageId || !api.token) return json({ ok: false, error: "falta instagram_page_id ou token" }, 400);
+    const r = await fetch(`${FB_GRAPH}/${api.pageId}/subscribed_apps?subscribed_fields=messages,feed`, {
+      method: "POST", headers: { Authorization: `Bearer ${api.token}` },
+    });
+    const out = await r.json().catch(() => ({}));
+    return json({ ok: r.ok && !out?.error, result: out?.error ? { error: out.error.message } : out }, r.ok ? 200 : 502);
   }
 
   const raw = await req.text();
