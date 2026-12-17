@@ -11,6 +11,12 @@ export interface Transaction {
   created_at: string;
   source?: string;
   quote_id?: string | null;
+  /** Vínculos da despesa de logística (direct_expenses, source='direct-expense'). */
+  client_id?: string | null;
+  client_name?: string | null;
+  delivery_method?: string | null;
+  courier_id?: string | null;
+  courier_name?: string | null;
   investor_id?: string | null;
   due_date?: string | null;
   payment_method?: string | null;
