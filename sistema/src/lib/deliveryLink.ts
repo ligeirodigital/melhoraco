@@ -24,8 +24,26 @@ export type DeliveryLink =
 
 const brl = (v: number) => v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 
+/**
+ * Endereço como trecho de caminho do Maps, legível na mensagem do WhatsApp:
+ * espaços viram "+", vírgulas ficam e acentos saem SÓ da URL (o endereço
+ * exibido mantém a grafia original; o Maps acha "Joao XXIII" igual).
+ * Evita o formato ?api=1&query=...%2C...%20... que quebrava a leitura.
+ * Caracteres que quebrariam o link (/, #, ?, &) seguem codificados.
+ */
+export const mapsPathSegment = (address: string) =>
+  encodeURIComponent(
+    address
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .trim()
+      .replace(/\s+/g, " "),
+  )
+    .replace(/%20/g, "+")
+    .replace(/%2C/g, ",");
+
 export const mapsUrl = (address: string) =>
-  `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address.trim())}`;
+  `https://www.google.com/maps/search/${mapsPathSegment(address)}`;
 
 /**
  * Telefone nacional (DDD + número), sem 55. Cadastros antigos de celular vêm sem o 9 na frente
@@ -61,12 +79,13 @@ export function motoboyMessage(p: {
 }): string {
   return [
     "🛵 *Entrega Melhoraço*",
-    p.clientName ? `Cliente: ${p.clientName}` : null,
-    `Endereço: ${p.address.trim()}`,
-    `Maps: ${mapsUrl(p.address)}`,
-    p.amount > 0 ? `Receber na entrega: *${brl(p.amount)}*` : "Pedido já pago: não precisa cobrar.",
     "",
-    "Abra este link na porta do cliente (mostra o QR para pagar e o botão de confirmar entrega):",
+    p.clientName ? `*${p.clientName}*` : null,
+    `📍 ${p.address.trim()}`,
+    `Maps: ${mapsUrl(p.address)}`,
+    p.amount > 0 ? `💰 Receber na entrega: *${brl(p.amount)}*` : "💰 Pedido já pago: não precisa cobrar.",
+    "",
+    "🔗 Abra na porta do cliente (QR para pagar e confirmar entrega):",
     p.link,
   ]
     .filter((l) => l !== null)

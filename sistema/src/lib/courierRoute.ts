@@ -10,7 +10,7 @@
  *
  * Nada aqui envia mensagem nem expõe custo/margem: só monta texto e links.
  */
-import { mapsUrl } from "./deliveryLink";
+import { mapsPathSegment, mapsUrl } from "./deliveryLink";
 import { onlyDigits } from "./logisticsExpense";
 import { phoneKey } from "./whatsappInbox";
 
@@ -189,12 +189,12 @@ export function mapsDirectionsUrls(
   let from = origin;
   for (let i = 0; i < addresses.length; i += MAX_STOPS_PER_MAPS_LINK) {
     const chunk = addresses.slice(i, i + MAX_STOPS_PER_MAPS_LINK);
-    const destination = chunk[chunk.length - 1];
-    const waypoints = chunk.slice(0, -1);
-    const params = new URLSearchParams({ api: "1", origin: from, destination });
-    if (waypoints.length) params.set("waypoints", waypoints.join("|"));
-    urls.push(`https://www.google.com/maps/dir/?${params.toString()}`);
-    from = destination;
+    // Formato de caminho (/maps/dir/Origem/Parada1/Parada2): curto e legível
+    // no WhatsApp, sem o ?api=1&origin=...%2C... do formato de query.
+    urls.push(
+      `https://www.google.com/maps/dir/${[from, ...chunk].map(mapsPathSegment).join("/")}`,
+    );
+    from = chunk[chunk.length - 1];
   }
   return urls;
 }
@@ -214,17 +214,20 @@ export function buildRouteMessage(stops: RouteStop[], origin: string = STORE_ORI
     `Saída: ${origin}`,
   ];
   if (routeUrls.length === 1) {
-    lines.push(`Rota no Maps: ${routeUrls[0]}`);
+    lines.push("", "🗺️ *Rota no Maps*", routeUrls[0]);
   } else {
-    routeUrls.forEach((url, i) => lines.push(`Rota no Maps (parte ${i + 1}/${routeUrls.length}): ${url}`));
+    routeUrls.forEach((url, i) =>
+      lines.push("", `🗺️ *Rota no Maps (parte ${i + 1}/${routeUrls.length})*`, url),
+    );
   }
   stops.forEach((stop, i) => {
     lines.push(
       "",
       `*${i + 1}. ${stop.clientName}*`,
-      `${stop.address.trim()} · Maps: ${mapsUrl(stop.address)}`,
-      stop.amount > 0 ? `Receber: *${brl(stop.amount)}*` : "Já pago",
-      `Link da entrega: ${stop.link}`,
+      `📍 ${stop.address.trim()}`,
+      `Maps: ${mapsUrl(stop.address)}`,
+      stop.amount > 0 ? `💰 Receber: *${brl(stop.amount)}*` : "💰 Já pago",
+      `🔗 Entrega: ${stop.link}`,
     );
   });
   return lines.join("\n");
