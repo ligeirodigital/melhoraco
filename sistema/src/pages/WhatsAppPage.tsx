@@ -5,7 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
 import { formatDistanceToNowStrict, format, isToday } from "date-fns";
 import { ptBR } from "date-fns/locale";
-import { ArrowLeft, Bot, Check, CheckCheck, ExternalLink, KeyRound, Loader2, MessageCircle, Pause, Play, Search, Send, User as UserIcon } from "lucide-react";
+import { ArrowLeft, Bot, Check, CheckCheck, ExternalLink, KeyRound, Loader2, MessageCircle, Pause, Play, Search, Send, Truck, User as UserIcon } from "lucide-react";
 import { toast } from "sonner";
 import { MainLayout } from "@/components/MainLayout";
 import { ActionList } from "@/components/whatsapp/ActionList";
@@ -14,6 +14,7 @@ import { ShippingSettings } from "@/components/whatsapp/ShippingSettings";
 import { CustomerPhotos } from "@/components/whatsapp/CustomerPhotos";
 import { ConnectionPanel, isHealthy, useWhatsappConnection } from "@/components/whatsapp/ConnectionPanel";
 import { QuotePanel } from "@/components/whatsapp/QuotePanel";
+import { CourierRouteDialog } from "@/components/whatsapp/CourierRouteDialog";
 import { RobotDashboard } from "@/components/whatsapp/RobotDashboard";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -24,6 +25,9 @@ import { useAuth } from "@/hooks/useAuth";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { reportError, toErrorMessage } from "@/lib/reportError";
+import { confirmAction } from "@/lib/confirmAction";
+import { createCourier, fetchCouriers, type DbCourier } from "@/lib/cloudStore";
+import { courierPhoneDigits, findCourierForPhone } from "@/lib/courierRoute";
 import {
   awaitingReply,
   conversationFilters,
@@ -96,6 +100,7 @@ function ConversationList({
   onSelect,
   clientsByKey,
   tagsByPhone,
+  courierKeys,
   filtered,
 }: {
   conversations: WaConversation[];
@@ -103,6 +108,8 @@ function ConversationList({
   onSelect: (phone: string) => void;
   clientsByKey: Map<string, { id: string; name: string }>;
   tagsByPhone: Map<string, Set<InboxFilter>>;
+  /** phoneKey dos motoboys ativos (marcação derivada de couriers.phone). */
+  courierKeys: Set<string>;
   filtered: boolean;
 }) {
   if (!conversations.length && filtered) {
@@ -120,6 +127,7 @@ function ConversationList({
     <ul className="divide-y">
       {conversations.map((c) => {
         const client = clientsByKey.get(phoneKey(c.phone));
+        const isCourier = courierKeys.has(phoneKey(c.phone));
         const waiting = awaitingReply(c);
         const tags = tagsByPhone.get(c.phone);
         return (
@@ -137,7 +145,10 @@ function ConversationList({
               </div>
               <div className="min-w-0 flex-1">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-bold truncate">{client?.name || c.name || formatWaPhone(c.phone)}</span>
+                  <span className="font-bold truncate">
+                    {client?.name || c.name || formatWaPhone(c.phone)}
+                    {isCourier && <span className="ml-2 rounded bg-orange-100 text-orange-800 px-1.5 py-0.5 text-[10px] font-bold align-middle">🛵 Motoboy</span>}
+                  </span>
                   <span className="text-[11px] text-muted-foreground shrink-0">{timeLabel(c.lastMessage.sent_at)}</span>
                 </div>
                 <div className="flex items-center gap-2">
@@ -210,6 +221,7 @@ function RobotToggle({ phone }: { phone: string }) {
 function Thread({
   conversation,
   client,
+  courier,
   canSend,
   provider,
   onBack,
@@ -217,6 +229,8 @@ function Thread({
 }: {
   conversation: WaConversation;
   client?: { id: string; name: string };
+  /** Motoboy ativo deste telefone (couriers), se a conversa estiver marcada. */
+  courier: DbCourier | null;
   canSend: boolean;
   /** 'cloud' = API oficial (janela de 24h); 'evolution' = WhatsApp Web, sem janela. */
   provider: string;
@@ -224,8 +238,10 @@ function Thread({
   /** Celular: a conversa ocupa a tela toda (como no WhatsApp), com o orçamento e o campo sempre à vista. */
   fullscreen?: boolean;
 }) {
-  const { session } = useAuth();
+  const { session, user } = useAuth();
   const queryClient = useQueryClient();
+  const [routeOpen, setRouteOpen] = useState(false);
+  const [marking, setMarking] = useState(false);
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -283,6 +299,50 @@ function Thread({
 
   const title = client?.name || conversation.name || formatWaPhone(conversation.phone);
 
+  /** Marca a conversa como motoboy: cria/reativa o registro em couriers (sem coluna nova). */
+  const markAsCourier = async () => {
+    const ok = await confirmAction({
+      title: "Marcar como motoboy?",
+      description: `${title} (${formatWaPhone(conversation.phone)}) passa a receber as rotas de entrega por esta conversa. Dá para desmarcar depois, sem apagar o histórico.`,
+      confirmLabel: "Marcar como motoboy",
+      cancelLabel: "Voltar",
+    });
+    if (!ok) return;
+    setMarking(true);
+    try {
+      await createCourier({
+        name: conversation.name || client?.name || formatWaPhone(conversation.phone),
+        phone: courierPhoneDigits(conversation.phone),
+        created_by: user?.id ?? null,
+      });
+      await queryClient.invalidateQueries({ queryKey: ["couriers"] });
+      toast.success("Contato marcado como motoboy 🛵");
+    } catch (err) {
+      reportError(err, { scope: "whatsapp/mark-courier", fallbackMessage: "Não foi possível marcar como motoboy" });
+    } finally {
+      setMarking(false);
+    }
+  };
+
+  /** Desmarca desativando o courier (active=false); histórico e despesas ficam. */
+  const unmarkCourier = async () => {
+    if (!courier) return;
+    const ok = await confirmAction({
+      title: "Desmarcar motoboy?",
+      description: `${courier.name} deixa de aparecer como motoboy e não recebe novas rotas por aqui. O histórico de entregas e custos continua guardado.`,
+      confirmLabel: "Desmarcar",
+      cancelLabel: "Voltar",
+      destructive: true,
+    });
+    if (!ok) return;
+    setMarking(true);
+    const { error } = await supabase.from("couriers").update({ active: false }).eq("id", courier.id);
+    setMarking(false);
+    if (error) return reportError(error, { scope: "whatsapp/unmark-courier", fallbackMessage: "Não foi possível desmarcar o motoboy" });
+    await queryClient.invalidateQueries({ queryKey: ["couriers"] });
+    toast.success("Motoboy desmarcado");
+  };
+
   return (
     <div className={cn(
       "flex flex-col min-h-0",
@@ -295,12 +355,30 @@ function Thread({
           </Button>
         )}
         <div className="min-w-0 flex-1">
-          <div className="font-bold truncate">{title}</div>
+          <div className="font-bold truncate">
+            {title}
+            {courier && <span className="ml-2 rounded bg-orange-100 text-orange-800 px-1.5 py-0.5 text-[10px] font-bold align-middle">🛵 Motoboy</span>}
+          </div>
           <div className="text-xs text-muted-foreground">
             {formatWaPhone(conversation.phone)}
             {conversation.name && client && conversation.name !== client.name ? ` · ${conversation.name} no WhatsApp` : ""}
           </div>
         </div>
+        {courier ? (
+          <>
+            <Button size="sm" onClick={() => setRouteOpen(true)} aria-label="Enviar entregas" className="bg-emerald-600 hover:bg-emerald-700">
+              <Truck className="w-4 h-4 sm:mr-1" /><span className="hidden sm:inline">Enviar entregas</span>
+            </Button>
+            <Button variant="ghost" size="sm" onClick={unmarkCourier} disabled={marking} aria-label="Desmarcar motoboy" className="text-muted-foreground">
+              <span className="hidden sm:inline">Desmarcar</span><span className="sm:hidden">✕</span>
+            </Button>
+          </>
+        ) : !isInstagram ? (
+          <Button variant="outline" size="sm" onClick={markAsCourier} disabled={marking} aria-label="Marcar como motoboy">
+            {marking ? <Loader2 className="w-4 h-4 animate-spin sm:mr-1" /> : <Truck className="w-4 h-4 sm:mr-1" />}
+            <span className="hidden sm:inline">Marcar como motoboy</span>
+          </Button>
+        ) : null}
         <RobotToggle phone={conversation.phone} />
         {client ? (
           <Button asChild variant="outline" size="sm" aria-label="Cliente">
@@ -382,6 +460,16 @@ function Thread({
           </Button>
         </div>
       </footer>
+      {courier && (
+        <CourierRouteDialog
+          open={routeOpen}
+          onOpenChange={setRouteOpen}
+          courier={courier}
+          canSendHere={canSend && open}
+          onSendHere={sendText}
+          userId={user?.id ?? null}
+        />
+      )}
     </div>
   );
 }
@@ -438,6 +526,17 @@ export default function WhatsAppPage() {
       return data ?? [];
     },
   });
+
+  // Motoboys: a marcação da conversa é derivada de couriers.phone (sem coluna nova).
+  const couriers = useQuery({
+    queryKey: ["couriers", user?.id],
+    enabled: !!user,
+    queryFn: fetchCouriers,
+  });
+  const courierKeys = useMemo(
+    () => new Set((couriers.data ?? []).filter((c) => c.active).map((c) => phoneKey(c.phone)).filter(Boolean)),
+    [couriers.data],
+  );
 
   const provider = useQuery({
     queryKey: ["whatsapp-provider"],
@@ -625,6 +724,7 @@ export default function WhatsAppPage() {
                   onSelect={setSelected}
                   clientsByKey={clientsByKey}
                   tagsByPhone={tagsByPhone}
+                  courierKeys={courierKeys}
                   filtered={filter !== "todas" || !!search.trim()}
                 />
               )}
@@ -637,6 +737,7 @@ export default function WhatsAppPage() {
                 key={current.phone}
                 conversation={current}
                 client={clientsByKey.get(phoneKey(current.phone))}
+                courier={findCourierForPhone(couriers.data ?? [], current.phone)}
                 canSend={canSend}
                 provider={providerName}
                 onBack={() => setSelected(null)}
@@ -649,6 +750,7 @@ export default function WhatsAppPage() {
               key={current.phone}
               conversation={current}
               client={clientsByKey.get(phoneKey(current.phone))}
+              courier={findCourierForPhone(couriers.data ?? [], current.phone)}
               canSend={canSend}
               provider={providerName}
               onBack={isMobile ? () => setSelected(null) : undefined}
