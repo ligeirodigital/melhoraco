@@ -54,8 +54,11 @@ describe("página e mensagem do motoboy", () => {
       amount: 177,
       link: "https://melhoraco.vercel.app/sistema/entrega/jzyaph9qs69n",
     });
-    expect(msg).toContain("Cliente: Lucia Alves");
-    expect(msg).toContain("Endereço: Rua A, 10 - Centro, Fortaleza");
+    expect(msg).toContain("*Lucia Alves*");
+    expect(msg).toContain("📍 Rua A, 10 - Centro, Fortaleza");
+    expect(mapsUrl("Rua Brigadeiro Torres, 1524, João XXIII, Fortaleza - CE")).toBe(
+      "https://www.google.com/maps/search/Rua+Brigadeiro+Torres,+1524,+Joao+XXIII,+Fortaleza+-+CE",
+    );
     expect(msg).toContain(mapsUrl("Rua A, 10 - Centro, Fortaleza"));
     expect(msg).toMatch(/Receber na entrega: \*R\$\s?177,00\*/);
     expect(msg.endsWith("https://melhoraco.vercel.app/sistema/entrega/jzyaph9qs69n")).toBe(true);
@@ -64,7 +67,7 @@ describe("página e mensagem do motoboy", () => {
   it("pedido já pago avisa que não precisa cobrar", () => {
     const msg = motoboyMessage({ address: "Rua B", amount: 0, link: "x" });
     expect(msg).toContain("não precisa cobrar");
-    expect(msg).not.toContain("Cliente:");
+    expect(msg).not.toContain("*Lucia");
   });
 
   it("compartilha sem número (escolhe o contato no WhatsApp)", () => {

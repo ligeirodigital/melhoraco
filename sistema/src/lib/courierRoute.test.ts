@@ -114,19 +114,23 @@ describe("moveStop", () => {
 });
 
 describe("mapsDirectionsUrls", () => {
-  it("origem fixa, destino = última parada, waypoints na ordem", () => {
-    const [url] = mapsDirectionsUrls([stop({ quoteId: "1" }), stop({ quoteId: "2" }), stop({ quoteId: "3" })]);
-    const params = new URL(url).searchParams;
-    expect(params.get("api")).toBe("1");
-    expect(params.get("origin")).toBe(STORE_ORIGIN);
-    expect(params.get("destination")).toContain("Rua 3");
-    expect(params.get("waypoints")?.split("|")).toHaveLength(2);
-    expect(params.get("waypoints")).toContain("Rua 1");
+  it("formato de caminho legível: origem, paradas na ordem, sem encoding feio", () => {
+    const [url] = mapsDirectionsUrls([
+      stop({ quoteId: "1", address: "Rua Brigadeiro Torres, 1524, João XXIII, Fortaleza - CE" }),
+      stop({ quoteId: "2" }),
+    ]);
+    expect(url).toBe(
+      "https://www.google.com/maps/dir/Av.+Vinte+de+Janeiro,+1657/" +
+        "Rua+Brigadeiro+Torres,+1524,+Joao+XXIII,+Fortaleza+-+CE/" +
+        "Rua+2,+100+-+Centro,+Fortaleza+-+CE,+60000-000",
+    );
+    expect(url).not.toContain("%20");
+    expect(url).not.toContain("%2C");
   });
 
-  it("uma parada só: sem waypoints", () => {
+  it("uma parada só: origem e destino", () => {
     const [url] = mapsDirectionsUrls([stop({ quoteId: "1" })]);
-    expect(new URL(url).searchParams.get("waypoints")).toBeNull();
+    expect(url.split("/maps/dir/")[1].split("/")).toHaveLength(2);
   });
 
   it("acima do limite divide em trechos encadeados", () => {
@@ -136,8 +140,8 @@ describe("mapsDirectionsUrls", () => {
     const urls = mapsDirectionsUrls(stops);
     expect(urls).toHaveLength(2);
     // Segundo trecho sai da última parada do primeiro.
-    expect(new URL(urls[1]).searchParams.get("origin")).toContain(`Rua ${MAX_STOPS_PER_MAPS_LINK}`);
-    expect(new URL(urls[1]).searchParams.get("destination")).toContain(`Rua ${MAX_STOPS_PER_MAPS_LINK + 2}`);
+    expect(urls[1]).toContain(`maps/dir/Rua+${MAX_STOPS_PER_MAPS_LINK},`);
+    expect(urls[1]).toContain(`Rua+${MAX_STOPS_PER_MAPS_LINK + 2},`);
   });
 
   it("sem paradas, sem link", () => {
@@ -153,14 +157,16 @@ describe("buildRouteMessage", () => {
     ]);
     expect(msg).toContain("🛵 *Rota de entregas Melhoraço* — 2 paradas");
     expect(msg).toContain(`Saída: ${STORE_ORIGIN}`);
-    expect(msg).toContain("Rota no Maps: https://www.google.com/maps/dir/?");
+    expect(msg).toContain("🗺️ *Rota no Maps*\nhttps://www.google.com/maps/dir/Av.+Vinte+de+Janeiro,+1657/");
+    expect(msg).not.toContain("%20");
+    expect(msg).not.toContain("%2C");
     expect(msg).toContain("*1. Maria Silva*");
     expect(msg).toContain("Rua A, 10");
-    expect(msg).toContain("Receber: *R$");
+    expect(msg).toContain("💰 Receber: *R$");
     expect(msg).toContain("149,90");
-    expect(msg).toContain("Link da entrega: https://exemplo.test/entrega/token1");
+    expect(msg).toContain("🔗 Entrega: https://exemplo.test/entrega/token1");
     expect(msg).toContain("*2. João Souza*");
-    expect(msg).toContain("Já pago");
+    expect(msg).toContain("💰 Já pago");
     // Sem custo/margem na mensagem.
     expect(msg.toLowerCase()).not.toContain("custo");
     expect(msg.toLowerCase()).not.toContain("lucro");
