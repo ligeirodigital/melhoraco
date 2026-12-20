@@ -124,7 +124,9 @@ export function useFinance(startDate?: Date, endDate?: Date, options: UseFinance
           data.push({
             id: `final-${q.id}`,
             user_id: q.user_id,
-            amount: Number(q.remaining_balance || 0),
+            // Saldo planejado (total - sinal), não o remaining_balance gravado:
+            // esse campo agora é o a receber (0 depois de quitado).
+            amount: Math.max(0, Math.round((getQuoteTotal(q) - Number(q.down_payment || 0)) * 100) / 100),
             transaction_date: q.final_payment_paid_at,
             description: `Restante Orçamento #${q.id.slice(0, 8)} - ${q.client?.name}`,
             type: 'income',
