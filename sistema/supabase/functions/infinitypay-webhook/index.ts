@@ -101,12 +101,19 @@ async function handleDeposit(supabase: any, kind: "sinal" | "saldo", p: {
   }).eq("id", tx.id);
   const { data: quote } = await supabase.from("quotes").select("id, user_id").eq("id", tx.quote_id).maybeSingle();
   const how = p.captureMethod === "pix" ? "Pix" : p.captureMethod === "credit_card" ? "Cartão" : (p.captureMethod ?? "pagamento");
-  await supabase.from("quote_payments").insert({
+  // A trava do banco (quote_payments_cap_at_total) capa no que falta do total
+  // e bloqueia lançamento em pedido já quitado, registrando em payment_events.
+  const { data: appliedRows } = await supabase.from("quote_payments").insert({
     quote_id: tx.quote_id, user_id: quote?.user_id ?? tx.user_id, kind, amount: Number(tx.amount),
     paid_at: nowIso,
     method: kind === "sinal" ? "sinal_entrega" : how,
     note: kind === "sinal" ? `Sinal pelo link InfinitePay (${p.captureMethod ?? "pagamento"})` : `Restante pelo link InfinitePay (${how})`,
-  });
+  }).select("amount");
+  const appliedAmount = Number(appliedRows?.[0]?.amount ?? 0);
+  const excessAmount = Math.round((Number(tx.amount) - appliedAmount) * 100) / 100;
+  if (appliedAmount <= 0) {
+    return jsonResponse({ ok: true, status: "already_received", excessAmount });
+  }
   if (kind === "saldo") {
     const [{ data: total }, { data: received }] = await Promise.all([
       supabase.rpc("quote_total", { p_quote: tx.quote_id }),
@@ -122,15 +129,15 @@ async function handleDeposit(supabase: any, kind: "sinal" | "saldo", p: {
         ...(p.receiptUrl ? { payment_receipt_url: p.receiptUrl } : {}),
       } : {}),
     } as any).eq("id", tx.quote_id);
-    await logPaymentEvent(supabase, tx.quote_id, quitado ? "payment_confirmed" : "balance_partial", "webhook", { amount: tx.amount, transactionNsu: p.transactionNsu, kind });
-    return jsonResponse({ ok: true, status: quitado ? "paid" : "balance_partial" });
+    await logPaymentEvent(supabase, tx.quote_id, quitado ? "payment_confirmed" : "balance_partial", "webhook", { amount: tx.amount, appliedAmount, excessAmount, transactionNsu: p.transactionNsu, kind });
+    return jsonResponse({ ok: true, status: quitado ? "paid" : "balance_partial", appliedAmount, excessAmount });
   }
   const { data: stage } = await supabase.from("pipeline_stages").select("id").eq("name", "Vai pagar na entrega").maybeSingle();
   await supabase.from("quotes")
     .update({ status: "aprovado", updated_at: nowIso, ...(stage?.id ? { pipeline_stage_id: stage.id } : {}) } as any)
     .eq("id", tx.quote_id);
-  await logPaymentEvent(supabase, tx.quote_id, "deposit_confirmed", "webhook", { amount: tx.amount, transactionNsu: p.transactionNsu });
-  return jsonResponse({ ok: true, status: "deposit_paid" });
+  await logPaymentEvent(supabase, tx.quote_id, "deposit_confirmed", "webhook", { amount: tx.amount, appliedAmount, excessAmount, transactionNsu: p.transactionNsu });
+  return jsonResponse({ ok: true, status: "deposit_paid", appliedAmount, excessAmount });
 }
 
 /** Parcelas do boleto pagas pelo checkout /parcelas: confere, consulta a InfinitePay e dá baixa em cada parcela. */
@@ -181,19 +188,22 @@ async function handleInstallments(supabase: any, p: {
   const open = (rows || []).filter((r: any) => r.status !== "pago");
   const { data: quote } = await supabase.from("quotes").select("id, user_id").eq("id", tx.quote_id).maybeSingle();
   const method = p.captureMethod === "pix" ? "Pix" : p.captureMethod === "credit_card" ? "Cartão" : "InfinitePay";
+  let appliedTotal = 0;
   for (const r of open) {
     await supabase.from("cash_flow_transactions")
       .update({ status: "pago", paid_at: nowIso, transaction_date: nowIso, updated_at: nowIso })
       .eq("id", r.id);
-    await supabase.from("quote_payments").insert({
+    const { data: appliedRows } = await supabase.from("quote_payments").insert({
       quote_id: tx.quote_id, user_id: quote?.user_id ?? tx.user_id, kind: "parcial", amount: Number(r.amount),
       paid_at: nowIso, method, note: `Parcela ${r.installment_number}/${r.total_installments}`,
-    });
+    }).select("amount");
+    appliedTotal += Number(appliedRows?.[0]?.amount ?? 0);
   }
+  const excessAmount = Math.round((open.reduce((acc: number, r: any) => acc + Number(r.amount), 0) - appliedTotal) * 100) / 100;
   await logPaymentEvent(supabase, tx.quote_id, "installments_paid", "webhook", {
-    amount: tx.amount, transactionNsu: p.transactionNsu, parcelas: open.map((r: any) => `${r.installment_number}/${r.total_installments}`),
+    amount: tx.amount, appliedAmount: appliedTotal, excessAmount, transactionNsu: p.transactionNsu, parcelas: open.map((r: any) => `${r.installment_number}/${r.total_installments}`),
   });
-  return jsonResponse({ ok: true, status: "installments_paid", count: open.length });
+  return jsonResponse({ ok: true, status: appliedTotal > 0 ? "installments_paid" : "already_received", count: open.length, appliedAmount: appliedTotal, excessAmount });
 }
 
 /**
@@ -272,12 +282,15 @@ async function handleMotoboy(supabase: any, p: {
     await logPaymentEvent(supabase, tx.quote_id, "webhook_error", "webhook", { reason: error.message, kind: "motoboy" });
     return jsonResponse({ ok: false, error: "record_failed" }, 500);
   }
-  if (result?.status !== "already_paid") {
+  // already_received: pedido já quitado; record_motoboy_payment já registrou
+  // payment_over_total_blocked com o excedente para conferência/estorno.
+  if (result?.status !== "already_paid" && result?.status !== "already_received") {
     await logPaymentEvent(supabase, tx.quote_id, result?.status === "paid" ? "payment_confirmed" : "balance_partial", "webhook", {
-      amount: tx.amount, transactionNsu: p.transactionNsu, kind: "motoboy", method: "pix_motoboy",
+      amount: tx.amount, appliedAmount: result?.applied_amount, excessAmount: result?.excess_amount,
+      transactionNsu: p.transactionNsu, kind: "motoboy", method: "pix_motoboy",
     });
   }
-  return jsonResponse({ ok: true, status: result?.status ?? "paid", channel: "motoboy" });
+  return jsonResponse({ ok: true, status: result?.status ?? "paid", channel: "motoboy", appliedAmount: result?.applied_amount, excessAmount: result?.excess_amount });
 }
 
 serve(async (req) => {
@@ -383,6 +396,9 @@ serve(async (req) => {
 
     // 3) Idempotência antes de validar
     if (quote.payment_status === "paid") {
+      await logPaymentEvent(supabase, quote.id, "payment_duplicate_blocked", "webhook", {
+        amount: amountReais ?? paidAmountReais, transactionNsu, invoiceSlug, captureMethod,
+      });
       return jsonResponse({ ok: true, status: "already_paid" });
     }
 
