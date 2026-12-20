@@ -201,3 +201,72 @@ export async function syncLedgerKind(quoteId: string, kind: "sinal" | "saldo", p
 
   await createQuotePayment({ quoteId, kind, amount, paidAt, method: null, onBlocked: "skip" });
 }
+
+/**
+ * Recebido documentado e a receber do pedido — espelho da regra do banco
+ * (migration 20261220130000_remaining_balance_a_receber.sql), que mantém
+ * quotes.remaining_balance atualizado por trigger a cada pagamento.
+ *
+ * Recebido documentado:
+ * - havendo lançamentos em quote_payments: o maior entre a soma deles e o
+ *   pagamento online (pedido pago) — os dois não se somam;
+ * - sem lançamentos e pedido pago: payment_amount (ou o total);
+ * - sem lançamentos, saldo marcado como recebido com sinal recebido (ou sem
+ *   sinal): total; só sinal marcado: down_payment;
+ * - sem sinal e com payment_date: total; senão 0.
+ *
+ * Vale para pedido aprovado, pago ou com pagamento lançado. Orçamento
+ * pendente/recusado sem pagamento guarda o saldo planejado da tela, não o
+ * a receber — por isso o backfill e os triggers respeitam esse escopo.
+ */
+export interface DocumentedPaymentState {
+  status?: string | null;
+  payment_status?: string | null;
+  payment_amount?: number | string | null;
+  payment_date?: string | null;
+  down_payment?: number | string | null;
+  down_payment_paid_at?: string | null;
+  final_payment_paid_at?: string | null;
+}
+
+export function documentedReceived(
+  quote: DocumentedPaymentState,
+  payments: QuotePayment[],
+  total: number,
+): number {
+  const ledger = roundMoney(payments.reduce((acc, p) => acc + (Number(p.amount) || 0), 0));
+  const down = Math.max(0, roundMoney(Number(quote.down_payment) || 0));
+  let received: number;
+  if (payments.length > 0) {
+    received = Math.max(ledger, onlinePaid(quote, total));
+  } else if (quote.payment_status === "paid") {
+    received = onlinePaid(quote, total);
+  } else if (quote.final_payment_paid_at && (down === 0 || quote.down_payment_paid_at)) {
+    received = total;
+  } else if (quote.down_payment_paid_at) {
+    received = Math.min(total, down);
+  } else if (down === 0 && quote.payment_date) {
+    received = total;
+  } else {
+    received = 0;
+  }
+  return Math.max(0, roundMoney(received));
+}
+
+/** A receber: total - recebido documentado, nunca negativo nem acima do total. */
+export function outstandingBalance(
+  quote: DocumentedPaymentState,
+  payments: QuotePayment[],
+  total: number,
+): number {
+  const safeTotal = Math.max(0, roundMoney(total));
+  return Math.min(safeTotal, Math.max(0, roundMoney(safeTotal - documentedReceived(quote, payments, safeTotal))));
+}
+
+/** O remaining_balance gravado é "a receber" só neste escopo; fora dele é saldo planejado. */
+export function remainingBalanceIsOutstanding(
+  quote: DocumentedPaymentState,
+  payments: QuotePayment[],
+): boolean {
+  return quote.status === "aprovado" || quote.payment_status === "paid" || payments.length > 0;
+}
