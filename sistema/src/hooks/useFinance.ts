@@ -8,7 +8,7 @@ import { fetchDreMetrics } from "@/lib/cloudStore";
 import { getQuoteTotal } from "@/lib/formatQuote";
 import { ALL_QUOTE_PAYMENTS_KEY, fetchAllQuotePayments, PAYMENT_KIND_LABEL, usesLedgerForCashFlow, type QuotePayment } from "@/lib/quotePayments";
 import { Transaction, DREMetrics, FinancialStats } from "@/types/finance";
-import { computeCashBalance } from "@/lib/cashBalance";
+import { buildCardFeeLines, computeCashBalance } from "@/lib/cashBalance";
 
 export interface UseFinanceOptions {
   /**
@@ -140,6 +140,36 @@ export function useFinance(startDate?: Date, endDate?: Date, options: UseFinance
       });
     }
 
+    // Taxa real da maquininha (fee_amount): linha sintética de saída para a
+    // lista do fluxo bater com o saldo líquido. É exibição do desconto que
+    // computeCashBalance já faz via feeCashOut — os totais abaixo excluem
+    // source 'quote-card-fee' para não descontar duas vezes. Taxa já lançada
+    // manualmente como "Taxa de cartão" não gera linha (buildCardFeeLines).
+    const clientNameByQuoteId: Record<string, string | undefined> = {};
+    (quotes.data || []).forEach(q => {
+      clientNameByQuoteId[q.id] = q.client?.name;
+    });
+    buildCardFeeLines(
+      quotePayments.data || [],
+      cashFlow.data || [],
+      directExpenses.data || [],
+      clientNameByQuoteId,
+    ).forEach(line => {
+      data.push({
+        id: line.id,
+        user_id: user?.id || '',
+        amount: line.amount,
+        transaction_date: line.transaction_date,
+        description: line.description,
+        type: 'expense',
+        category: line.category,
+        status: 'pago',
+        created_at: line.transaction_date,
+        source: 'quote-card-fee',
+        quote_id: line.quote_id,
+      } as Transaction);
+    });
+
     if (investorTransactions.data) {
       investorTransactions.data.forEach(it => {
         data.push({
@@ -159,7 +189,7 @@ export function useFinance(startDate?: Date, endDate?: Date, options: UseFinance
     }
 
     return data.sort((a, b) => new Date(b.transaction_date).getTime() - new Date(a.transaction_date).getTime());
-  }, [cashFlow.data, quotes.data, investorTransactions.data, quotePayments.data]);
+  }, [cashFlow.data, quotes.data, investorTransactions.data, quotePayments.data, directExpenses.data, user?.id]);
 
   const calculateDre = (start?: Date, end?: Date): DREMetrics => {
     const periodTransactions = allTransactions.filter(t => {
@@ -511,8 +541,11 @@ export function useFinance(startDate?: Date, endDate?: Date, options: UseFinance
     const totalIncome = allPaidTransactions
       .filter(t => t.type === 'income')
       .reduce((acc, t) => acc + (t.amount || 0), 0);
+    // Linhas sintéticas da taxa da maquininha ficam fora desta soma:
+    // computeCashBalance já desconta a taxa via feeCashOut, e o total
+    // exibido abaixo soma feeCashOut uma vez. Sem excluir, descontaria 2x.
     const totalExpenses = allPaidTransactions
-      .filter(t => t.type === 'expense')
+      .filter(t => t.type === 'expense' && t.source !== 'quote-card-fee')
       .reduce((acc, t) => acc + (t.amount || 0), 0);
     
     const manualBase = (settings.data as any)?.manual_balance || 0;
