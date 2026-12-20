@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { computeCashBalance, directExpensesCashOut } from "./cashBalance";
+import { cardFeesCashOut, computeCashBalance, directExpensesCashOut } from "./cashBalance";
 
 describe("saldo de caixa acumulado", () => {
   it("mantém o saldo inicial e desconta despesas diretas", () => {
@@ -105,5 +105,78 @@ describe("saldo de caixa acumulado", () => {
       ],
     );
     expect(directCashOut).toBe(0);
+  });
+
+  it("maquininha: venda de R$ 236 com taxa de R$ 10 sobe o saldo R$ 226", () => {
+    const { balance, feeCashOut } = computeCashBalance({
+      manualBalance: 0,
+      totalIncome: 236, // pedido quita e entra pelo bruto
+      totalExpenses: 0,
+      directExpenses: [],
+      cashFlowTransactions: [],
+      cardFeePayments: [{ fee_amount: 10, paid_at: "2026-12-20T15:00:00.000Z" }],
+    });
+    expect(feeCashOut).toBeCloseTo(10, 2);
+    expect(balance).toBeCloseTo(226, 2);
+  });
+
+  it("maquininha parcelada: a taxa total registrada sai uma vez só", () => {
+    const feeCashOut = cardFeesCashOut(
+      [{ fee_amount: 14.37, paid_at: "2026-12-20T15:00:00.000Z" }],
+      [],
+      [],
+    );
+    expect(feeCashOut).toBeCloseTo(14.37, 2);
+  });
+
+  it("sem taxa registrada, o saldo é o de antes", () => {
+    const { balance, feeCashOut } = computeCashBalance({
+      manualBalance: 8000,
+      totalIncome: 236,
+      totalExpenses: 0,
+      directExpenses: [],
+      cashFlowTransactions: [],
+      cardFeePayments: [{ fee_amount: null, paid_at: "2026-12-20T15:00:00.000Z" }],
+    });
+    expect(feeCashOut).toBe(0);
+    expect(balance).toBe(8236);
+  });
+
+  it("taxa já lançada manualmente como Taxa de cartão não desconta duas vezes", () => {
+    const feeCashOut = cardFeesCashOut(
+      [{ fee_amount: 10, paid_at: "2026-12-20T15:00:00.000Z" }],
+      [
+        {
+          amount: 10,
+          transaction_date: "2026-12-20T03:00:00.000Z",
+          category: "Taxa de cartão",
+          type: "expense",
+          status: "pago",
+        },
+      ],
+      [],
+    );
+    expect(feeCashOut).toBe(0);
+  });
+
+  it("pareamento da taxa é um-para-um e pendente não cobre", () => {
+    const feeCashOut = cardFeesCashOut(
+      [
+        { fee_amount: 10, paid_at: "2026-12-20T15:00:00.000Z" },
+        { fee_amount: 10, paid_at: "2026-12-20T16:00:00.000Z" },
+      ],
+      [
+        {
+          amount: 10,
+          transaction_date: "2026-12-20T03:00:00.000Z",
+          category: "Taxa de cartão",
+          type: "expense",
+          status: "pendente",
+        },
+      ],
+      [{ amount: 10, expense_date: "2026-12-20", category: "Taxa de cartão" }],
+    );
+    // Uma taxa coberta pela despesa direta; a outra sai pelo fee_amount.
+    expect(feeCashOut).toBeCloseTo(10, 2);
   });
 });

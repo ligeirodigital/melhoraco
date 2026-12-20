@@ -2,7 +2,8 @@
  * Saldo de caixa acumulado do dashboard.
  *
  * Fórmula: saldo inicial/manual + entradas pagas − saídas pagas do fluxo
- * de caixa − despesas diretas (direct_expenses) que ainda não saíram.
+ * de caixa − despesas diretas (direct_expenses) que ainda não saíram
+ * − taxas reais de maquininha registradas nos pagamentos (fee_amount).
  *
  * As despesas diretas (marketing diário, logística/motoboy) alimentam a DRE
  * e o lucro real, mas historicamente nunca reduziam o caixa — o saldo ficava
@@ -74,6 +75,60 @@ export function directExpensesCashOut(
   return totalCents / 100;
 }
 
+
+export interface CardFeePaymentLike {
+  /** Taxa real da maquininha registrada no pagamento (quote_payments.fee_amount). */
+  fee_amount?: number | string | null;
+  paid_at: string;
+}
+
+const isCardFeeCategory = (category: string) =>
+  normalizeCategory(category).startsWith("taxa de cartao");
+
+/**
+ * Quanto das taxas reais de maquininha ainda precisa sair do caixa.
+ *
+ * A venda na maquininha entra no caixa pelo valor bruto (o pedido quita pelo
+ * bruto); a taxa registrada no pagamento sai aqui, sem lançamento separado.
+ * Trava contra desconto duplo: se a mesma taxa já foi lançada manualmente
+ * como despesa paga "Taxa de cartão" no fluxo de caixa (ou em despesas
+ * diretas, que também saem do caixa) — mesmo valor e mesma data — ela já
+ * saiu e não desconta de novo. Pareamento um-para-um.
+ */
+export function cardFeesCashOut(
+  payments: CardFeePaymentLike[],
+  cashFlowTransactions: CashFlowExpenseLike[],
+  directExpenses: DirectExpenseLike[] = [],
+): number {
+  const manualByKey = new Map<string, number>();
+  const addManual = (amount: number, date: string) => {
+    const key = `${cents(amount)}|${dayOf(date)}`;
+    manualByKey.set(key, (manualByKey.get(key) || 0) + 1);
+  };
+  for (const t of cashFlowTransactions || []) {
+    if (t.type === "expense" && t.status === "pago" && isCardFeeCategory(t.category)) {
+      addManual(t.amount, t.transaction_date);
+    }
+  }
+  for (const e of directExpenses || []) {
+    if (isCardFeeCategory(e.category)) addManual(e.amount, e.expense_date);
+  }
+
+  let totalCents = 0;
+  for (const payment of payments || []) {
+    const fee = Number(payment.fee_amount) || 0;
+    if (fee <= 0) continue;
+    const key = `${cents(fee)}|${dayOf(payment.paid_at)}`;
+    const available = manualByKey.get(key) || 0;
+    if (available > 0) {
+      manualByKey.set(key, available - 1);
+      continue;
+    }
+    totalCents += cents(fee);
+  }
+  return totalCents / 100;
+}
+
 export interface CashBalanceInput {
   /** Saldo inicial/manual (business_settings.manual_balance). */
   manualBalance: number;
@@ -83,20 +138,29 @@ export interface CashBalanceInput {
   totalExpenses: number;
   directExpenses: DirectExpenseLike[];
   cashFlowTransactions: CashFlowExpenseLike[];
+  /** Pagamentos com taxa real de maquininha (quote_payments). */
+  cardFeePayments?: CardFeePaymentLike[];
 }
 
 export function computeCashBalance(input: CashBalanceInput): {
   balance: number;
   directCashOut: number;
+  feeCashOut: number;
 } {
   const directCashOut = directExpensesCashOut(
     input.directExpenses,
     input.cashFlowTransactions,
   );
+  const feeCashOut = cardFeesCashOut(
+    input.cardFeePayments || [],
+    input.cashFlowTransactions,
+    input.directExpenses,
+  );
   const balance =
     (Number(input.manualBalance) || 0) +
     (Number(input.totalIncome) || 0) -
     (Number(input.totalExpenses) || 0) -
-    directCashOut;
-  return { balance, directCashOut };
+    directCashOut -
+    feeCashOut;
+  return { balance, directCashOut, feeCashOut };
 }

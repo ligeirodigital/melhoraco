@@ -13,6 +13,10 @@ export interface QuotePayment {
   method: string | null;
   note: string | null;
   created_at: string;
+  /** Taxa real da maquininha (R$). O valor do pagamento continua sendo o bruto. */
+  fee_amount?: number | null;
+  /** Parcelas da venda na maquininha/cartão, quando informado. */
+  installments?: number | null;
 }
 
 /** Como o cliente vai pagar o restante (escolhido ao registrar um pagamento parcial). */
@@ -40,14 +44,14 @@ export function quotePaymentsKey(quoteId: string) {
 export async function fetchQuotePayments(quoteId: string): Promise<QuotePayment[]> {
   const { data, error } = await table().select("*").eq("quote_id", quoteId).order("paid_at", { ascending: true });
   if (error) throw new Error(error.message);
-  return ((data as QuotePayment[] | null) || []).map((p) => ({ ...p, amount: Number(p.amount) }));
+  return ((data as QuotePayment[] | null) || []).map((p) => ({ ...p, amount: Number(p.amount), fee_amount: p.fee_amount == null ? null : Number(p.fee_amount) }));
 }
 
 /** Todos os pagamentos registrados (para o fluxo de caixa). */
 export async function fetchAllQuotePayments(): Promise<QuotePayment[]> {
   const { data, error } = await table().select("*").order("paid_at", { ascending: true });
   if (error) throw new Error(error.message);
-  return ((data as QuotePayment[] | null) || []).map((p) => ({ ...p, amount: Number(p.amount) }));
+  return ((data as QuotePayment[] | null) || []).map((p) => ({ ...p, amount: Number(p.amount), fee_amount: p.fee_amount == null ? null : Number(p.fee_amount) }));
 }
 
 export const ALL_QUOTE_PAYMENTS_KEY = ["quote-payments-all"] as const;
@@ -73,7 +77,14 @@ export async function createQuotePayment(input: {
   paidAt: string;
   method?: string | null;
   note?: string | null;
+  /** Taxa real da maquininha (R$); o pedido quita pelo valor bruto (amount). */
+  feeAmount?: number | null;
+  installments?: number | null;
 }): Promise<void> {
+  const fee = input.feeAmount == null ? null : roundMoney(input.feeAmount);
+  if (fee != null && (fee < 0 || fee > roundMoney(input.amount))) {
+    throw new Error("A taxa não pode ser maior que o valor do pagamento.");
+  }
   const { error } = await table().insert({
     quote_id: input.quoteId,
     kind: input.kind,
@@ -81,6 +92,10 @@ export async function createQuotePayment(input: {
     paid_at: input.paidAt,
     method: input.method || null,
     note: input.note || null,
+    // Só manda as colunas novas quando há taxa/parcelas: pagamento comum
+    // continua funcionando mesmo se a migration ainda não foi aplicada.
+    ...(fee != null ? { fee_amount: fee } : {}),
+    ...(input.installments ? { installments: Math.max(1, Math.round(input.installments)) } : {}),
   });
   if (error) throw new Error(error.message);
 }

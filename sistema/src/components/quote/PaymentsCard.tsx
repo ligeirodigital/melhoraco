@@ -20,7 +20,7 @@ import { balanceLinkMessage } from "@/lib/whatsappClosing";
 
 const todayIso = () => new Date(Date.now() - 3 * 3600 * 1000).toISOString().slice(0, 10);
 const fmtDay = (iso: string) => new Date(iso).toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric", timeZone: "America/Fortaleza" });
-const METHODS = ["Pix", "Cartão", "Boleto", "Dinheiro", "Transferência"];
+const METHODS = ["Pix", "Maquininha", "Cartão", "Boleto", "Dinheiro", "Transferência"];
 /** Opções para o restante, na ordem em que aparecem. */
 const REMAINING_OPTIONS = ["link", "pix", "entrega", "retirada", "maquininha"] as const;
 const REMAINING_OPTION_TEXT: Record<string, string> = {
@@ -58,6 +58,8 @@ export function PaymentsCard({ quote }: { quote: FullQuote }) {
   const [date, setDate] = useState(todayIso());
   const [kind, setKind] = useState<PaymentKind>("parcial");
   const [method, setMethod] = useState("");
+  const [fee, setFee] = useState("");
+  const [installments, setInstallments] = useState("1");
   const { user } = useAuth();
   const savedRemaining = (quote as unknown as { remaining_method?: string | null }).remaining_method ?? null;
   const [remainingMethod, setRemainingMethod] = useState<string>("");
@@ -140,6 +142,11 @@ export function PaymentsCard({ quote }: { quote: FullQuote }) {
       toast.error("Informe um valor maior que zero.");
       return;
     }
+    const feeValue = method === "Maquininha" && fee.trim() ? parseMoney(fee) : null;
+    if (feeValue != null && (!Number.isFinite(feeValue) || feeValue < 0 || feeValue > value)) {
+      toast.error("A taxa da maquininha precisa ser entre zero e o valor da venda.");
+      return;
+    }
     setSaving(true);
     try {
       await createQuotePayment({
@@ -148,6 +155,8 @@ export function PaymentsCard({ quote }: { quote: FullQuote }) {
         amount: value,
         paidAt: new Date(`${date}T12:00:00-03:00`).toISOString(),
         method: method || null,
+        feeAmount: feeValue,
+        installments: method === "Maquininha" ? Number(installments) || 1 : null,
       });
       const choice = leavesRemaining ? remainingMethod : "";
       if (choice) {
@@ -158,6 +167,8 @@ export function PaymentsCard({ quote }: { quote: FullQuote }) {
       setOpen(false);
       setAmount("");
       setMethod("");
+      setFee("");
+      setInstallments("1");
       setRemainingMethod("");
       refresh();
       if (choice === "link") await makeBalanceLink();
@@ -220,7 +231,7 @@ export function PaymentsCard({ quote }: { quote: FullQuote }) {
               <li key={p.id} className="flex items-center justify-between gap-3 py-2.5 text-sm">
                 <div className="min-w-0">
                   <p className="font-bold text-slate-900">Recibo {i + 1}: {PAYMENT_KIND_LABEL[p.kind]}</p>
-                  <p className="text-xs text-muted-foreground">{fmtDay(p.paid_at)}{p.method ? ` · ${p.method}` : ""}</p>
+                  <p className="text-xs text-muted-foreground">{fmtDay(p.paid_at)}{p.method ? ` · ${p.method}` : ""}{p.installments && p.installments > 1 ? ` ${p.installments}x` : ""}{p.fee_amount ? ` · taxa ${formatCurrency(p.fee_amount)}` : ""}</p>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
                   <span className="font-black tabular-nums">{formatCurrency(p.amount)}</span>
@@ -274,6 +285,27 @@ export function PaymentsCard({ quote }: { quote: FullQuote }) {
                 {METHODS.map((m) => <option key={m} value={m}>{m}</option>)}
               </select>
             </div>
+            {method === "Maquininha" && (
+              <div className="grid grid-cols-2 gap-3 rounded-xl bg-slate-50 border border-slate-200 p-3">
+                <div className="space-y-1">
+                  <label htmlFor="pay-fee" className="text-xs font-black uppercase text-muted-foreground">Taxa da maquininha (R$)</label>
+                  <input id="pay-fee" inputMode="decimal" value={fee} onChange={(e) => setFee(e.target.value)} placeholder="0,00"
+                    className="w-full h-11 rounded-xl border border-slate-200 bg-white px-3 font-bold tabular-nums" />
+                </div>
+                <div className="space-y-1">
+                  <label htmlFor="pay-installments" className="text-xs font-black uppercase text-muted-foreground">Parcelas</label>
+                  <select id="pay-installments" value={installments} onChange={(e) => setInstallments(e.target.value)} className="w-full h-11 rounded-xl border border-slate-200 bg-white px-3">
+                    {Array.from({ length: 12 }, (_, i) => i + 1).map((n) => <option key={n} value={n}>{n}x</option>)}
+                  </select>
+                </div>
+                <p className="col-span-2 text-xs text-muted-foreground">
+                  Informe o valor bruto da venda acima: o pedido quita pelo bruto
+                  {Number.isFinite(typed) && typed > 0 && fee.trim() && Number.isFinite(parseMoney(fee))
+                    ? <> e você recebe <span className="font-black text-slate-900">{formatCurrency(Math.max(0, typed - parseMoney(fee)))}</span> líquidos. Não lance a taxa de novo no fluxo de caixa.</>
+                    : <> e a taxa sai do saldo e do lucro real automaticamente.</>}
+                </p>
+              </div>
+            )}
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setOpen(false)}>Cancelar</Button>
