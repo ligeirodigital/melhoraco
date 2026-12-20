@@ -1,0 +1,102 @@
+/**
+ * Saldo de caixa acumulado do dashboard.
+ *
+ * Fórmula: saldo inicial/manual + entradas pagas − saídas pagas do fluxo
+ * de caixa − despesas diretas (direct_expenses) que ainda não saíram.
+ *
+ * As despesas diretas (marketing diário, logística/motoboy) alimentam a DRE
+ * e o lucro real, mas historicamente nunca reduziam o caixa — o saldo ficava
+ * maior que o dinheiro real. Elas não têm status: todo lançamento é uma
+ * despesa já realizada.
+ *
+ * Trava contra desconto duplo: parte das despesas diretas também foi lançada
+ * no fluxo de caixa (ex.: Meta Ads diário de 01–13/11/2026 nos dois lugares,
+ * Uber de 12/12/2026). Uma despesa direta que já tem par pago no fluxo de
+ * caixa — mesmo valor, mesma data e mesma categoria — já saiu do caixa pelo
+ * fluxo e não desconta de novo. O pareamento é um-para-um: um lançamento do
+ * fluxo cobre no máximo uma despesa direta.
+ */
+
+export interface DirectExpenseLike {
+  amount: number;
+  expense_date: string;
+  category: string;
+}
+
+export interface CashFlowExpenseLike {
+  amount: number;
+  transaction_date: string;
+  category: string;
+  type?: string;
+  status?: string;
+}
+
+const normalizeCategory = (category: string) =>
+  (category || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .trim()
+    .toLowerCase();
+
+const dayOf = (date: string) => (date || "").slice(0, 10);
+
+const cents = (amount: number) => Math.round((Number(amount) || 0) * 100);
+
+const matchKey = (amount: number, date: string, category: string) =>
+  `${cents(amount)}|${dayOf(date)}|${normalizeCategory(category)}`;
+
+/**
+ * Quanto das despesas diretas ainda precisa sair do caixa, já descontadas
+ * as que têm par pago no fluxo de caixa (duplicidade).
+ */
+export function directExpensesCashOut(
+  directExpenses: DirectExpenseLike[],
+  cashFlowTransactions: CashFlowExpenseLike[],
+): number {
+  const paidCashFlowByKey = new Map<string, number>();
+  for (const t of cashFlowTransactions || []) {
+    if (t.type !== "expense" || t.status !== "pago") continue;
+    const key = matchKey(t.amount, t.transaction_date, t.category);
+    paidCashFlowByKey.set(key, (paidCashFlowByKey.get(key) || 0) + 1);
+  }
+
+  let totalCents = 0;
+  for (const expense of directExpenses || []) {
+    const key = matchKey(expense.amount, expense.expense_date, expense.category);
+    const available = paidCashFlowByKey.get(key) || 0;
+    if (available > 0) {
+      // Já saiu pelo fluxo de caixa: consome o par e não desconta de novo.
+      paidCashFlowByKey.set(key, available - 1);
+      continue;
+    }
+    totalCents += cents(expense.amount);
+  }
+  return totalCents / 100;
+}
+
+export interface CashBalanceInput {
+  /** Saldo inicial/manual (business_settings.manual_balance). */
+  manualBalance: number;
+  /** Entradas pagas (pedidos, fluxo de caixa, aportes de investidor). */
+  totalIncome: number;
+  /** Saídas pagas do fluxo de caixa e retiradas de investidor. */
+  totalExpenses: number;
+  directExpenses: DirectExpenseLike[];
+  cashFlowTransactions: CashFlowExpenseLike[];
+}
+
+export function computeCashBalance(input: CashBalanceInput): {
+  balance: number;
+  directCashOut: number;
+} {
+  const directCashOut = directExpensesCashOut(
+    input.directExpenses,
+    input.cashFlowTransactions,
+  );
+  const balance =
+    (Number(input.manualBalance) || 0) +
+    (Number(input.totalIncome) || 0) -
+    (Number(input.totalExpenses) || 0) -
+    directCashOut;
+  return { balance, directCashOut };
+}

@@ -8,6 +8,7 @@ import { fetchDreMetrics } from "@/lib/cloudStore";
 import { getQuoteTotal } from "@/lib/formatQuote";
 import { ALL_QUOTE_PAYMENTS_KEY, fetchAllQuotePayments, PAYMENT_KIND_LABEL, usesLedgerForCashFlow, type QuotePayment } from "@/lib/quotePayments";
 import { Transaction, DREMetrics, FinancialStats } from "@/types/finance";
+import { computeCashBalance } from "@/lib/cashBalance";
 
 export interface UseFinanceOptions {
   /**
@@ -513,13 +514,23 @@ export function useFinance(startDate?: Date, endDate?: Date, options: UseFinance
       .reduce((acc, t) => acc + (t.amount || 0), 0);
     
     const manualBase = (settings.data as any)?.manual_balance || 0;
-    
-    return {
+
+    // Despesas diretas (marketing, logística) também saem do caixa, com
+    // trava contra desconto duplo das que já estão no fluxo de caixa.
+    const { balance, directCashOut } = computeCashBalance({
+      manualBalance: manualBase,
       totalIncome,
       totalExpenses,
-      balance: manualBase + totalIncome - totalExpenses,
+      directExpenses: directExpenses.data || [],
+      cashFlowTransactions: cashFlow.data || [],
+    });
+
+    return {
+      totalIncome,
+      totalExpenses: totalExpenses + directCashOut,
+      balance,
     };
-  }, [allTransactions, settings.data]);
+  }, [allTransactions, settings.data, directExpenses.data, cashFlow.data]);
 
   return {
     transactions,
