@@ -33,10 +33,13 @@ const EVENT_FILTERS = [
   { value: "expired", label: "Expirados" },
   { value: "rejected", label: "Rejeitados/Verif." },
   { value: "orphan", label: "Órfãos" },
+  { value: "over_total", label: "Acima do total" },
 ];
 
 function eventTone(event: string): { label: string; variant: "default" | "secondary" | "destructive" | "outline" } {
   const e = event.toLowerCase();
+  if (e.includes("over_total_blocked")) return { label: "Duplicado bloqueado", variant: "destructive" };
+  if (e.includes("over_total_capped")) return { label: "Capado no total", variant: "destructive" };
   if (e.includes("confirmed")) return { label: "Confirmado", variant: "default" };
   if (e.includes("orphan")) return { label: "Órfão", variant: "outline" };
   if (e.includes("rejected") || e.includes("mismatch") || e.includes("verification_failed"))

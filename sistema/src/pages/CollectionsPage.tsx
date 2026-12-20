@@ -218,8 +218,12 @@ export default function CollectionsPage() {
       const { error } = await supabase.rpc("set_quote_receivable_status", { p_receivable_id: i.id, p_status: "pago", p_paid_at: paidAt });
       if (error) throw error;
       // Também lança em "Pagamentos" do pedido, para o pedido mostrar o recebido e o recibo parcial.
-      await createQuotePayment({ quoteId: g.quoteId, kind: "parcial", amount: Number(i.amount), paidAt, method: "Boleto", note: ledgerNote(i) });
-      toast.success(`Parcela ${i.installment_number}/${i.total_installments} paga em ${new Date(paidAt).toLocaleDateString("pt-BR")}`);
+      const registered = await createQuotePayment({ quoteId: g.quoteId, kind: "parcial", amount: Number(i.amount), paidAt, method: "Boleto", note: ledgerNote(i), onBlocked: "skip" });
+      if (registered.excessAmount > 0) {
+        toast.warning(`Parcela ${i.installment_number}/${i.total_installments} baixada, mas o pedido já estava recebido: o excedente não somou no recebido. Confira em Eventos de pagamento.`);
+      } else {
+        toast.success(`Parcela ${i.installment_number}/${i.total_installments} paga em ${new Date(paidAt).toLocaleDateString("pt-BR")}`);
+      }
       await refresh(g.quoteId);
     } catch (e) {
       toast.error(toErrorMessage(e));
