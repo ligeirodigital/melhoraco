@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 
 // Só regras puras são testadas aqui: o cliente do Supabase não precisa existir.
 vi.mock("@/integrations/supabase/client", () => ({ supabase: {} }));
-import { receivedUpTo, summarizePayments, usesLedgerForCashFlow, type QuotePayment } from "./quotePayments";
+import { documentedReceived, outstandingBalance, receivedUpTo, remainingBalanceIsOutstanding, summarizePayments, usesLedgerForCashFlow, type QuotePayment } from "./quotePayments";
 import { toInvestorSale } from "./investorSales";
 
 const pay = (id: string, kind: QuotePayment["kind"], amount: number, paid_at: string): QuotePayment => ({
@@ -74,5 +74,68 @@ describe("fluxo de caixa a partir dos pagamentos", () => {
   it("sem pagamentos lançados não muda nada", () => {
     expect(usesLedgerForCashFlow({ payment_status: "pending" }, [])).toBe(false);
     expect(usesLedgerForCashFlow({ payment_status: "pending" }, undefined)).toBe(false);
+  });
+});
+
+describe("a receber (remaining_balance corrigido, item 4)", () => {
+  const aprovado = { status: "aprovado", payment_status: "pending", down_payment: 0 };
+
+  it("pagamento parcial: a receber é total - lançado", () => {
+    const parcial = [pay("p1", "sinal", 360, "2026-12-20T12:00:00Z")];
+    expect(documentedReceived(aprovado, parcial, 720)).toBe(360);
+    expect(outstandingBalance(aprovado, parcial, 720)).toBe(360);
+  });
+
+  it("pagamento total lançado: a receber zera", () => {
+    expect(outstandingBalance(aprovado, ledger, 2991)).toBe(0);
+  });
+
+  it("pedido pago online sem lançamento: a receber zera (não conta como devendo)", () => {
+    const pago = { status: "aprovado", payment_status: "paid", payment_amount: null, down_payment: 0 };
+    expect(outstandingBalance(pago, [], 236.5)).toBe(0);
+    const pagoComValor = { ...pago, payment_amount: "236.50" };
+    expect(outstandingBalance(pagoComValor, [], 236.5)).toBe(0);
+  });
+
+  it("lançamento e pagamento online não se somam: vale o maior", () => {
+    const pago = { status: "aprovado", payment_status: "paid", payment_amount: 720, down_payment: 0 };
+    const parcial = [pay("p1", "sinal", 360, "2026-12-20T12:00:00Z")];
+    expect(documentedReceived(pago, parcial, 720)).toBe(720);
+    expect(outstandingBalance(pago, parcial, 720)).toBe(0);
+  });
+
+  it("sinal antigo só com data (sem lançamento) conta como recebido", () => {
+    const sinalAntigo = {
+      status: "aprovado", payment_status: "pending", down_payment: 360,
+      down_payment_paid_at: "2026-11-10T12:00:00Z", final_payment_paid_at: null,
+    };
+    expect(outstandingBalance(sinalAntigo, [], 720)).toBe(360);
+    const quitadoAntigo = { ...sinalAntigo, final_payment_paid_at: "2026-11-20T12:00:00Z" };
+    expect(outstandingBalance(quitadoAntigo, [], 720)).toBe(0);
+  });
+
+  it("sem nenhum pagamento: a receber é o total inteiro", () => {
+    expect(outstandingBalance(aprovado, [], 720)).toBe(720);
+  });
+
+  it("nunca negativo: recebido acima do total prende em zero", () => {
+    const acima = [pay("p1", "saldo", 800, "2026-12-20T12:00:00Z")];
+    expect(outstandingBalance(aprovado, acima, 720)).toBe(0);
+  });
+
+  it("nunca acima do total: lançamento negativo não infla o a receber", () => {
+    const estorno = [pay("p1", "parcial", -100, "2026-12-20T12:00:00Z")];
+    expect(outstandingBalance(aprovado, estorno, 720)).toBe(720);
+  });
+
+  it("escopo: pendente sem pagamento guarda saldo planejado, não a receber", () => {
+    expect(remainingBalanceIsOutstanding({ status: "pendente", payment_status: "pending" }, [])).toBe(false);
+    expect(remainingBalanceIsOutstanding({ status: "recusado", payment_status: "pending" }, [])).toBe(false);
+    expect(remainingBalanceIsOutstanding(aprovado, [])).toBe(true);
+    expect(remainingBalanceIsOutstanding({ status: "pendente", payment_status: "paid" }, [])).toBe(true);
+    expect(remainingBalanceIsOutstanding(
+      { status: "pendente", payment_status: "pending" },
+      [pay("p1", "sinal", 100, "2026-12-20T12:00:00Z")],
+    )).toBe(true);
   });
 });
