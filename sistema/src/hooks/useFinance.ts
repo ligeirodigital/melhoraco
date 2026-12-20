@@ -519,20 +519,23 @@ export function useFinance(startDate?: Date, endDate?: Date, options: UseFinance
 
     // Despesas diretas (marketing, logística) também saem do caixa, com
     // trava contra desconto duplo das que já estão no fluxo de caixa.
-    const { balance, directCashOut } = computeCashBalance({
+    const { balance, directCashOut, feeCashOut } = computeCashBalance({
       manualBalance: manualBase,
       totalIncome,
       totalExpenses,
       directExpenses: directExpenses.data || [],
       cashFlowTransactions: cashFlow.data || [],
+      // Taxa real da maquininha sai do caixa sem lançamento separado,
+      // com trava contra a despesa manual "Taxa de cartão" duplicada.
+      cardFeePayments: quotePayments.data || [],
     });
 
     return {
       totalIncome,
-      totalExpenses: totalExpenses + directCashOut,
+      totalExpenses: totalExpenses + directCashOut + feeCashOut,
       balance,
     };
-  }, [allTransactions, settings.data, directExpenses.data, cashFlow.data]);
+  }, [allTransactions, settings.data, directExpenses.data, cashFlow.data, quotePayments.data]);
 
   return {
     transactions,
