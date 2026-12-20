@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 
 // Só regras puras são testadas aqui: o cliente do Supabase não precisa existir.
 vi.mock("@/integrations/supabase/client", () => ({ supabase: {} }));
-import { documentedReceived, outstandingBalance, receivedUpTo, remainingBalanceIsOutstanding, summarizePayments, usesLedgerForCashFlow, type QuotePayment } from "./quotePayments";
+import { capPaymentAtTotal, documentedReceived, outstandingBalance, receivedUpTo, remainingBalanceIsOutstanding, summarizePayments, usesLedgerForCashFlow, type QuotePayment } from "./quotePayments";
 import { toInvestorSale } from "./investorSales";
 
 const pay = (id: string, kind: QuotePayment["kind"], amount: number, paid_at: string): QuotePayment => ({
@@ -74,6 +74,33 @@ describe("fluxo de caixa a partir dos pagamentos", () => {
   it("sem pagamentos lançados não muda nada", () => {
     expect(usesLedgerForCashFlow({ payment_status: "pending" }, [])).toBe(false);
     expect(usesLedgerForCashFlow({ payment_status: "pending" }, undefined)).toBe(false);
+  });
+});
+
+describe("trava contra recebimento acima do total (item 5)", () => {
+  it("pedido já pago integralmente: nova confirmação de R$ 256 não soma nada", () => {
+    // Caso MEL-20261217-0C0737: total 256, recebido 256, cobrança pendente de 256.
+    expect(capPaymentAtTotal({ total: 256, received: 256, amount: 256 }))
+      .toEqual({ appliedAmount: 0, excessAmount: 256, blocked: true });
+    const payments = [pay("x", "saldo", 256, "2026-12-17T20:37:00Z")];
+    expect(summarizePayments(payments, 256, 256)).toEqual({ received: 256, remaining: 0, paid: true });
+  });
+
+  it("pagamento parcial legítimo continua funcionando", () => {
+    expect(capPaymentAtTotal({ total: 500, received: 0, amount: 200 }))
+      .toEqual({ appliedAmount: 200, excessAmount: 0, blocked: false });
+    expect(capPaymentAtTotal({ total: 500, received: 200, amount: 300 }))
+      .toEqual({ appliedAmount: 300, excessAmount: 0, blocked: false });
+  });
+
+  it("excesso parcial entra só até o que falta", () => {
+    expect(capPaymentAtTotal({ total: 500, received: 400, amount: 256 }))
+      .toEqual({ appliedAmount: 100, excessAmount: 156, blocked: false });
+  });
+
+  it("recebido exibido nunca passa do total, mesmo com lançamento antigo acima", () => {
+    const payments = [pay("y", "saldo", 512, "2026-12-17T20:37:00Z")];
+    expect(summarizePayments(payments, 256)).toEqual({ received: 256, remaining: 0, paid: true });
   });
 });
 
