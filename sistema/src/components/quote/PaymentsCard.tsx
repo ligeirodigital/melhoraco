@@ -142,7 +142,7 @@ export function PaymentsCard({ quote }: { quote: FullQuote }) {
     }
     setSaving(true);
     try {
-      await createQuotePayment({
+      const registered = await createQuotePayment({
         quoteId: quote.id,
         kind,
         amount: value,
@@ -154,7 +154,11 @@ export function PaymentsCard({ quote }: { quote: FullQuote }) {
         const { error } = await supabase.from("quotes").update({ remaining_method: choice } as never).eq("id", quote.id);
         if (error) throw new Error(error.message);
       }
-      toast.success("Pagamento registrado.");
+      if (registered.excessAmount > 0) {
+        toast.warning(`Registrado só até o total do pedido (${formatCurrency(registered.appliedAmount)}). O excedente de ${formatCurrency(registered.excessAmount)} não somou — confira se houve pagamento duplicado.`);
+      } else {
+        toast.success("Pagamento registrado.");
+      }
       setOpen(false);
       setAmount("");
       setMethod("");

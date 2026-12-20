@@ -113,9 +113,27 @@ export async function confirmPayment(
     return { status: "not_found", reason: qErr?.message || "quote_not_found" };
   }
 
-  // 2) Idempotência
+  // 2) Idempotência: confirmação repetida não soma de novo e fica registrada.
   if (quote.payment_status === "paid") {
+    await logPaymentEvent(supabase, quote.id, "payment_duplicate_blocked", source, {
+      paidAmount, transactionNsu, invoiceSlug, captureMethod,
+    });
     return { status: "already_paid", quoteId: quote.id };
+  }
+
+  // Teto no total do pedido: payment_amount nunca passa do total.
+  // (A trava do banco em quotes.payment_amount é a garantia final.)
+  let cappedPaidAmount = paidAmount;
+  if (paidAmount != null) {
+    const { data: total } = await supabase.rpc("quote_total", { p_quote: quote.id });
+    if (Number(total) > 0 && Number(paidAmount) > Number(total) + 0.009) {
+      cappedPaidAmount = Number(total);
+      await logPaymentEvent(supabase, quote.id, "payment_over_total_capped", source, {
+        attempted_amount: paidAmount, applied_amount: cappedPaidAmount,
+        excess_amount: Math.round((Number(paidAmount) - cappedPaidAmount) * 100) / 100,
+        total: Number(total), transactionNsu, invoiceSlug, captureMethod,
+      });
+    }
   }
 
   const nowIso = new Date().toISOString();
@@ -131,7 +149,7 @@ export async function confirmPayment(
     payment_checked_at: nowIso,
     updated_at: nowIso,
   };
-  if (paidAmount != null) quotePatch.payment_amount = paidAmount;
+  if (cappedPaidAmount != null) quotePatch.payment_amount = cappedPaidAmount;
   if (installments != null) quotePatch.payment_installments = installments;
   if (transactionNsu) quotePatch.payment_transaction_nsu = transactionNsu;
   if (invoiceSlug) quotePatch.payment_invoice_slug = invoiceSlug;

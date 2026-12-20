@@ -66,6 +66,31 @@ export function usesLedgerForCashFlow(
   return !quote.down_payment_paid_at && !quote.final_payment_paid_at;
 }
 
+/**
+ * Teto do recebimento no total do pedido (item 5): confirmação que faria o
+ * recebido passar do total só entra até o que falta; o excedente não soma.
+ * A garantia final é a trava no banco (trigger em quote_payments); aqui é a
+ * mesma regra para a tela avisar em vez de registrar em silêncio.
+ */
+export function capPaymentAtTotal(input: { total: number; received: number; amount: number }) {
+  const total = roundMoney(input.total);
+  const received = roundMoney(input.received);
+  const amount = roundMoney(input.amount);
+  if (total <= 0) return { appliedAmount: amount, excessAmount: 0, blocked: false };
+  const remaining = Math.max(0, roundMoney(total - received));
+  const appliedAmount = Math.min(amount, remaining);
+  return {
+    appliedAmount,
+    excessAmount: roundMoney(amount - appliedAmount),
+    blocked: appliedAmount <= 0,
+  };
+}
+
+export interface CreateQuotePaymentResult {
+  appliedAmount: number;
+  excessAmount: number;
+}
+
 export async function createQuotePayment(input: {
   quoteId: string;
   kind: PaymentKind;
@@ -73,16 +98,34 @@ export async function createQuotePayment(input: {
   paidAt: string;
   method?: string | null;
   note?: string | null;
-}): Promise<void> {
+  /** "skip": pedido já quitado não lança nem erro (espelhos de sinal/saldo, parcelas). */
+  onBlocked?: "throw" | "skip";
+}): Promise<CreateQuotePaymentResult> {
+  // Recebido efetivo = maior entre lançamentos e pagamento online confirmado
+  // (que não vira lançamento), igual à trava do banco.
+  const [{ data: quote, error: quoteError }, existing] = await Promise.all([
+    (supabase as any).from("quotes").select("*, quote_items(*)").eq("id", input.quoteId).single(),
+    fetchQuotePayments(input.quoteId),
+  ]);
+  if (quoteError) throw new Error(quoteError.message);
+  const total = computeQuoteTotals({ ...quote, items: quote.quote_items } as any).total;
+  const ledger = existing.reduce((acc, p) => acc + Number(p.amount || 0), 0);
+  const received = Math.max(roundMoney(ledger), onlinePaid(quote as OnlinePayInfo, total));
+  const cap = capPaymentAtTotal({ total, received, amount: input.amount });
+  if (cap.blocked) {
+    if (input.onBlocked === "skip") return { appliedAmount: 0, excessAmount: cap.excessAmount };
+    throw new Error("Este pedido já foi recebido integralmente. O novo valor não foi lançado para não passar do total — confira em Eventos de pagamento se houve pagamento duplicado.");
+  }
   const { error } = await table().insert({
     quote_id: input.quoteId,
     kind: input.kind,
-    amount: roundMoney(input.amount),
+    amount: cap.appliedAmount,
     paid_at: input.paidAt,
     method: input.method || null,
     note: input.note || null,
   });
   if (error) throw new Error(error.message);
+  return { appliedAmount: cap.appliedAmount, excessAmount: cap.excessAmount };
 }
 
 /** Apaga os pagamentos de um pedido com a observação dada (ex.: "Parcela 3/4" lançada pela tela de Cobranças). */
@@ -104,14 +147,16 @@ export type OnlinePayInfo = { payment_status?: string | null; payment_amount?: n
 
 export function onlinePaid(quote: OnlinePayInfo, total: number): number {
   if (quote.payment_status !== "paid") return 0;
-  return roundMoney(Number(quote.payment_amount) || total);
+  const paid = roundMoney(Number(quote.payment_amount) || total);
+  return total > 0 ? Math.min(paid, roundMoney(total)) : paid;
 }
 
 /** Totais de um pedido a partir dos pagamentos registrados (e do pagamento online, se houver). */
 export function summarizePayments(payments: QuotePayment[], total: number, online = 0) {
   const ledger = roundMoney(payments.reduce((acc, p) => acc + (Number(p.amount) || 0), 0));
   // O pagamento online e os lançamentos manuais não se somam: o maior deles é o que entrou.
-  const received = Math.max(ledger, roundMoney(online));
+  const uncapped = Math.max(ledger, roundMoney(online));
+  const received = total > 0 ? Math.min(uncapped, roundMoney(total)) : uncapped;
   const remaining = Math.max(0, roundMoney(total - received));
   return { received, remaining, paid: total > 0 && remaining <= 0 };
 }
@@ -154,5 +199,5 @@ export async function syncLedgerKind(quoteId: string, kind: "sinal" | "saldo", p
   const amount = kind === "sinal" ? totals.downPayment : Math.max(0, roundMoney(totals.total - others));
   if (amount <= 0) return;
 
-  await createQuotePayment({ quoteId, kind, amount, paidAt, method: null });
+  await createQuotePayment({ quoteId, kind, amount, paidAt, method: null, onBlocked: "skip" });
 }
