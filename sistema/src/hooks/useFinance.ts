@@ -124,7 +124,9 @@ export function useFinance(startDate?: Date, endDate?: Date, options: UseFinance
           data.push({
             id: `final-${q.id}`,
             user_id: q.user_id,
-            amount: Number(q.remaining_balance || 0),
+            // Saldo planejado (total - sinal), não o remaining_balance gravado:
+            // esse campo agora é o a receber (0 depois de quitado).
+            amount: Math.max(0, Math.round((getQuoteTotal(q) - Number(q.down_payment || 0)) * 100) / 100),
             transaction_date: q.final_payment_paid_at,
             description: `Restante Orçamento #${q.id.slice(0, 8)} - ${q.client?.name}`,
             type: 'income',
@@ -517,23 +519,20 @@ export function useFinance(startDate?: Date, endDate?: Date, options: UseFinance
 
     // Despesas diretas (marketing, logística) também saem do caixa, com
     // trava contra desconto duplo das que já estão no fluxo de caixa.
-    const { balance, directCashOut, feeCashOut } = computeCashBalance({
+    const { balance, directCashOut } = computeCashBalance({
       manualBalance: manualBase,
       totalIncome,
       totalExpenses,
       directExpenses: directExpenses.data || [],
       cashFlowTransactions: cashFlow.data || [],
-      // Taxa real da maquininha sai do caixa sem lançamento separado,
-      // com trava contra a despesa manual "Taxa de cartão" duplicada.
-      cardFeePayments: quotePayments.data || [],
     });
 
     return {
       totalIncome,
-      totalExpenses: totalExpenses + directCashOut + feeCashOut,
+      totalExpenses: totalExpenses + directCashOut,
       balance,
     };
-  }, [allTransactions, settings.data, directExpenses.data, cashFlow.data, quotePayments.data]);
+  }, [allTransactions, settings.data, directExpenses.data, cashFlow.data]);
 
   return {
     transactions,
