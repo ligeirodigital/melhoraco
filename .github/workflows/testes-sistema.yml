@@ -1,0 +1,32 @@
+name: Testes do sistema
+# Roda typecheck e testes (vitest) do sistema em todo PR e em todo push na main.
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: testes-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  testes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: sistema
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: sistema/package-lock.json
+      - name: Instalar dependências
+        run: npm ci
+      - name: Typecheck
+        run: npx tsc --noEmit -p tsconfig.app.json
+      - name: Testes (vitest)
+        # O teste e2e que fala com o Supabase de produção fica de fora no CI (sem VITE_SUPABASE_*): é pulado.
+        run: npx vitest run
