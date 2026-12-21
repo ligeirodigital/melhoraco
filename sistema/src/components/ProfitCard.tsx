@@ -135,7 +135,7 @@ export function ProfitCard() {
               </div>
             ))}
             <div className={cn("rounded-2xl p-3 col-span-2 sm:col-span-1", p.profit >= 0 ? "bg-emerald-50" : "bg-red-50")}>
-              <div className="text-xs text-muted-foreground">Lucro</div>
+              <div className="text-xs text-muted-foreground">Lucro por pedido (com anúncio e taxas)</div>
               <div className={cn("text-lg font-black tabular-nums", p.profit >= 0 ? "text-emerald-700" : "text-red-700")}>{brl(p.profit)}</div>
               <div className="text-xs text-muted-foreground">{margin}% do faturado</div>
             </div>

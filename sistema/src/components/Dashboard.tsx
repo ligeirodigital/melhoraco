@@ -405,7 +405,7 @@ export const Dashboard = () => {
               <ArrowUpRight className="w-6 h-6 text-white/40 group-hover:text-white transition-colors" />
             </div>
             <div className="min-w-0">
-              <p className="text-white/50 text-[10px] font-black uppercase tracking-[0.3em] mb-2">Lucro do mês (antes dos investidores)</p>
+              <p className="text-white/50 text-[10px] font-black uppercase tracking-[0.3em] mb-2">Lucro do mês (DRE, antes dos investidores)</p>
               <h3 className="font-black tracking-tighter break-words" style={{ fontSize: 'clamp(1.75rem, 5vw, 2.25rem)' }}>{formatCurrency(filteredDre.netProfit)}</h3>
             </div>
           </div>

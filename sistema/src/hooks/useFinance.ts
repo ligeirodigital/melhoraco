@@ -8,7 +8,8 @@ import { fetchDreMetrics } from "@/lib/cloudStore";
 import { getQuoteTotal } from "@/lib/formatQuote";
 import { ALL_QUOTE_PAYMENTS_KEY, fetchAllQuotePayments, PAYMENT_KIND_LABEL, usesLedgerForCashFlow, type QuotePayment } from "@/lib/quotePayments";
 import { Transaction, DREMetrics, FinancialStats } from "@/types/finance";
-import { buildCardFeeLines, computeCashBalance } from "@/lib/cashBalance";
+import { adSpendMarketingTotal, buildCardFeeLines, computeCashBalance, parseLocalDate, withoutCashFlowDuplicates, type AdSpendDailyLike, type MarketingTaxSettings } from "@/lib/cashBalance";
+import { supabase } from "@/integrations/supabase/client";
 
 export interface UseFinanceOptions {
   /**
@@ -29,6 +30,26 @@ export function useFinance(startDate?: Date, endDate?: Date, options: UseFinance
     queryKey: ALL_QUOTE_PAYMENTS_KEY,
     queryFn: fetchAllQuotePayments,
     enabled: !!user,
+  });
+
+  // Diário de anúncios + imposto, mesma fonte do lucro por pedido
+  // (ad_spend mensal com imposto). Se não houver acesso/diário, a DRE
+  // cai na fonte anterior (despesas de marketing lançadas).
+  const adSpendDaily = useQuery({
+    queryKey: ["ad-spend-daily-dre"],
+    enabled: !!user,
+    retry: false,
+    queryFn: async (): Promise<{ rows: AdSpendDailyLike[]; settings: MarketingTaxSettings | null } | null> => {
+      const [daily, settings] = await Promise.all([
+        supabase.from("ad_spend_daily" as never).select("day, channel, spend"),
+        supabase.from("marketing_settings" as never).select("meta_tax_pct, google_tax_pct").eq("id", 1).maybeSingle(),
+      ]);
+      if (daily.error) return null;
+      return {
+        rows: (daily.data || []) as unknown as AdSpendDailyLike[],
+        settings: (settings.data || null) as unknown as MarketingTaxSettings | null,
+      };
+    },
   });
 
   // 1. Unificar todas as transações (Fluxo de Caixa + Pagamentos de Orçamentos)
@@ -198,11 +219,18 @@ export function useFinance(startDate?: Date, endDate?: Date, options: UseFinance
       return d >= start && d <= end;
     });
 
-    const allExpenses = (directExpenses.data || []).filter(e => {
-      if (!start || !end) return true;
-      const d = new Date(e.expense_date);
-      return d >= start && d <= end;
-    });
+    // expense_date é data local (parseLocalDate): new Date("2026-12-01")
+    // é UTC e jogava o dia 1º para o mês anterior. E a mesma trava
+    // anti-duplicidade do saldo de caixa: despesa direta que já tem par
+    // pago no fluxo não entra de novo na DRE.
+    const allExpenses = withoutCashFlowDuplicates(
+      (directExpenses.data || []).filter(e => {
+        if (!start || !end) return true;
+        const d = parseLocalDate(e.expense_date);
+        return d >= start && d <= end;
+      }),
+      cashFlow.data || [],
+    );
 
     const getDreGroup = (catName: string) => {
       const category = (financialCategories.data || []).find(c => c.name.trim().toLowerCase() === catName.trim().toLowerCase());
@@ -294,7 +322,7 @@ export function useFinance(startDate?: Date, endDate?: Date, options: UseFinance
       baseFixedExpenses = Number(((monthlyFixed / daysInMonth) * periodDays).toFixed(2));
     }
     
-    const marketingExpenses = periodTransactions
+    const marketingExpensesFallback = periodTransactions
       .filter(t => {
         if (t.status !== 'pago') return false;
         const catLower = t.category.toLowerCase();
@@ -315,6 +343,13 @@ export function useFinance(startDate?: Date, endDate?: Date, options: UseFinance
         const group = getDreGroup(e.category || '');
         return group === 'marketing' || (!group && catLower.includes('marketing'));
       }).reduce((acc, e) => acc + (e.amount || 0), 0);
+
+    // Marketing unificado com o lucro por pedido: diário de anúncios com
+    // imposto (ad_spend). Sem diário no período, mantém a fonte anterior.
+    const marketingExpenses =
+      (adSpendDaily.data
+        ? adSpendMarketingTotal(adSpendDaily.data.rows, adSpendDaily.data.settings, start, end)
+        : null) ?? marketingExpensesFallback;
 
     const logisticsExpenses = periodTransactions
       .filter(t => {
@@ -509,12 +544,12 @@ export function useFinance(startDate?: Date, endDate?: Date, options: UseFinance
     });
 
     return { shares, byMonth };
-  }, [withInvestorShares, allTransactions, investors.data, settings.data, quotes.data, directExpenses.data, financialCategories.data]);
+  }, [withInvestorShares, allTransactions, investors.data, settings.data, quotes.data, directExpenses.data, financialCategories.data, adSpendDaily.data, cashFlow.data]);
 
   const investorProfitShares = investorProfitSharesDetailed.shares;
   const investorProfitSharesByMonth = investorProfitSharesDetailed.byMonth;
 
-  const dreData = useMemo(() => calculateDre(startDate, endDate), [allTransactions, settings.data, quotes.data, directExpenses.data, startDate, endDate, investors.data]);
+  const dreData = useMemo(() => calculateDre(startDate, endDate), [allTransactions, settings.data, quotes.data, directExpenses.data, startDate, endDate, investors.data, adSpendDaily.data, cashFlow.data]);
 
   const prevMonthDre = useMemo(() => {
     if (!startDate || !endDate) return null;

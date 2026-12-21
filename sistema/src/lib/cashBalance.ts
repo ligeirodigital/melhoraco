@@ -47,13 +47,27 @@ const matchKey = (amount: number, date: string, category: string) =>
   `${cents(amount)}|${dayOf(date)}|${normalizeCategory(category)}`;
 
 /**
- * Quanto das despesas diretas ainda precisa sair do caixa, já descontadas
- * as que têm par pago no fluxo de caixa (duplicidade).
+ * Data de despesa direta (`expense_date`, tipo date "2026-12-01") como data
+ * LOCAL ao meio-dia. `new Date("2026-12-01")` é meia-noite UTC = 30/11 21h
+ * em Fortaleza, e a despesa do dia 1º caía no mês anterior na DRE.
  */
-export function directExpensesCashOut(
-  directExpenses: DirectExpenseLike[],
+export function parseLocalDate(date: string): Date {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec((date || "").trim());
+  if (m) return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12);
+  return new Date(date);
+}
+
+/**
+ * Despesas diretas sem as que já têm par pago no fluxo de caixa (mesmo
+ * valor, mesma data e mesma categoria, pareamento um-para-um). É a mesma
+ * trava do saldo de caixa, reutilizada pela DRE: sem ela, a DRE somava o
+ * fluxo + a despesa direta e contava o mesmo dinheiro duas vezes
+ * (ex.: Uber de 12/12/2026, R$ 19,10 nos dois lugares).
+ */
+export function withoutCashFlowDuplicates<T extends DirectExpenseLike>(
+  directExpenses: T[],
   cashFlowTransactions: CashFlowExpenseLike[],
-): number {
+): T[] {
   const paidCashFlowByKey = new Map<string, number>();
   for (const t of cashFlowTransactions || []) {
     if (t.type !== "expense" || t.status !== "pago") continue;
@@ -61,18 +75,73 @@ export function directExpensesCashOut(
     paidCashFlowByKey.set(key, (paidCashFlowByKey.get(key) || 0) + 1);
   }
 
-  let totalCents = 0;
-  for (const expense of directExpenses || []) {
+  return (directExpenses || []).filter((expense) => {
     const key = matchKey(expense.amount, expense.expense_date, expense.category);
     const available = paidCashFlowByKey.get(key) || 0;
     if (available > 0) {
-      // Já saiu pelo fluxo de caixa: consome o par e não desconta de novo.
+      // Já saiu pelo fluxo de caixa: consome o par e não conta de novo.
       paidCashFlowByKey.set(key, available - 1);
-      continue;
+      return false;
     }
-    totalCents += cents(expense.amount);
-  }
+    return true;
+  });
+}
+
+/**
+ * Quanto das despesas diretas ainda precisa sair do caixa, já descontadas
+ * as que têm par pago no fluxo de caixa (duplicidade).
+ */
+export function directExpensesCashOut(
+  directExpenses: DirectExpenseLike[],
+  cashFlowTransactions: CashFlowExpenseLike[],
+): number {
+  const totalCents = withoutCashFlowDuplicates(directExpenses, cashFlowTransactions)
+    .reduce((acc, expense) => acc + cents(expense.amount), 0);
   return totalCents / 100;
+}
+
+export interface AdSpendDailyLike {
+  day: string;
+  channel: string;
+  spend: number | string;
+}
+
+export interface MarketingTaxSettings {
+  meta_tax_pct?: number | string | null;
+  google_tax_pct?: number | string | null;
+}
+
+const localDay = (d: Date) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+/**
+ * Marketing do período pela mesma fonte do lucro por pedido: diário de
+ * anúncios (`ad_spend_daily`, valor da plataforma sem imposto) com o
+ * imposto de cada canal (`marketing_settings`: Meta 12,15%, Google 0%),
+ * igual ao total mensal `ad_spend` que a RPC order_profit desconta.
+ * Retorna null quando não há diário no período (meses antigos só com
+ * despesa direta), para quem chama cair na fonte anterior.
+ */
+export function adSpendMarketingTotal(
+  rows: AdSpendDailyLike[],
+  settings: MarketingTaxSettings | null | undefined,
+  start?: Date,
+  end?: Date,
+): number | null {
+  const inPeriod = (rows || []).filter((r) => {
+    const day = dayOf(r.day);
+    if (start && day < localDay(start)) return false;
+    if (end && day > localDay(end)) return false;
+    return true;
+  });
+  if (inPeriod.length === 0) return null;
+  const metaTax = Number(settings?.meta_tax_pct ?? 12.15) || 0;
+  const googleTax = Number(settings?.google_tax_pct ?? 0) || 0;
+  const total = inPeriod.reduce((acc, r) => {
+    const tax = r.channel === "meta" ? metaTax : googleTax;
+    return acc + (Number(r.spend) || 0) * (1 + tax / 100);
+  }, 0);
+  return Math.round(total * 100) / 100;
 }
 
 

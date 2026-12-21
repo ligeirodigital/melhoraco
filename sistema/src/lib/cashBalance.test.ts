@@ -267,3 +267,54 @@ describe("saldo de caixa acumulado", () => {
     ).toHaveLength(0);
   });
 });
+
+import { adSpendMarketingTotal, parseLocalDate, withoutCashFlowDuplicates } from "./cashBalance";
+
+describe("correções dos cards de lucro (21/12/2026)", () => {
+  it("expense_date do dia 1º fica no próprio mês (data local)", () => {
+    const d = parseLocalDate("2026-12-01");
+    expect(d.getFullYear()).toBe(2026);
+    expect(d.getMonth()).toBe(11);
+    expect(d.getDate()).toBe(1);
+  });
+
+  it("DRE não conta despesa direta que já está no fluxo (Uber 12/12)", () => {
+    const kept = withoutCashFlowDuplicates(
+      [
+        { amount: 19.1, expense_date: "2026-12-12", category: "Logistica" },
+        { amount: 28.21, expense_date: "2026-12-14", category: "Logistica" },
+      ],
+      [
+        {
+          amount: 19.1,
+          transaction_date: "2026-12-12T15:00:00.000Z",
+          category: "Logistica",
+          type: "expense",
+          status: "pago",
+        },
+      ],
+    );
+    expect(kept).toHaveLength(1);
+    expect(kept[0].amount).toBe(28.21);
+  });
+
+  it("marketing do diário entra com imposto da Meta, igual ao ad_spend", () => {
+    const total = adSpendMarketingTotal(
+      [
+        { day: "2026-12-01", channel: "meta", spend: 37.96 },
+        { day: "2026-12-17", channel: "meta", spend: 3.53 },
+        { day: "2026-11-30", channel: "meta", spend: 99 },
+      ],
+      { meta_tax_pct: 12.15, google_tax_pct: 0 },
+      new Date(2026, 11, 1),
+      new Date(2026, 11, 31, 23, 59),
+    );
+    expect(total).toBeCloseTo((37.96 + 3.53) * 1.1215, 2);
+  });
+
+  it("sem diário no período, marketing retorna null (fonte anterior)", () => {
+    expect(
+      adSpendMarketingTotal([], { meta_tax_pct: 12.15 }, new Date(2026, 10, 1), new Date(2026, 10, 30)),
+    ).toBeNull();
+  });
+});
