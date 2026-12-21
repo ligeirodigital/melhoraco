@@ -77,8 +77,12 @@ export function directExpensesCashOut(
 
 
 export interface CardFeePaymentLike {
+  id?: string;
+  quote_id?: string;
   /** Taxa real da maquininha registrada no pagamento (quote_payments.fee_amount). */
   fee_amount?: number | string | null;
+  /** Parcelas da venda na maquininha, quando informado. */
+  installments?: number | null;
   paid_at: string;
 }
 
@@ -95,11 +99,16 @@ const isCardFeeCategory = (category: string) =>
  * diretas, que também saem do caixa) — mesmo valor e mesma data — ela já
  * saiu e não desconta de novo. Pareamento um-para-um.
  */
-export function cardFeesCashOut(
+/**
+ * Pagamentos cuja taxa real ainda não saiu por lançamento manual
+ * "Taxa de cartão" (fluxo de caixa pago ou despesa direta).
+ * Pareamento um-para-um por valor + data, como em cardFeesCashOut.
+ */
+export function uncoveredCardFeePayments(
   payments: CardFeePaymentLike[],
   cashFlowTransactions: CashFlowExpenseLike[],
   directExpenses: DirectExpenseLike[] = [],
-): number {
+): CardFeePaymentLike[] {
   const manualByKey = new Map<string, number>();
   const addManual = (amount: number, date: string) => {
     const key = `${cents(amount)}|${dayOf(date)}`;
@@ -114,7 +123,7 @@ export function cardFeesCashOut(
     if (isCardFeeCategory(e.category)) addManual(e.amount, e.expense_date);
   }
 
-  let totalCents = 0;
+  const uncovered: CardFeePaymentLike[] = [];
   for (const payment of payments || []) {
     const fee = Number(payment.fee_amount) || 0;
     if (fee <= 0) continue;
@@ -124,9 +133,69 @@ export function cardFeesCashOut(
       manualByKey.set(key, available - 1);
       continue;
     }
-    totalCents += cents(fee);
+    uncovered.push(payment);
   }
+  return uncovered;
+}
+
+export function cardFeesCashOut(
+  payments: CardFeePaymentLike[],
+  cashFlowTransactions: CashFlowExpenseLike[],
+  directExpenses: DirectExpenseLike[] = [],
+): number {
+  const totalCents = uncoveredCardFeePayments(
+    payments,
+    cashFlowTransactions,
+    directExpenses,
+  ).reduce((acc, payment) => acc + cents(Number(payment.fee_amount) || 0), 0);
   return totalCents / 100;
+}
+
+export interface CardFeeLine {
+  /** Id sintético da linha no fluxo (não é lançamento gravado). */
+  id: string;
+  quote_id?: string;
+  amount: number;
+  transaction_date: string;
+  description: string;
+  category: "Taxa de cartão";
+}
+
+/**
+ * Linhas sintéticas de saída para exibir no fluxo de caixa cada taxa real
+ * de maquininha que a fórmula do saldo já desconta (fee_amount).
+ *
+ * É só exibição do desconto que já existe: quem soma as linhas do fluxo
+ * não pode descontar feeCashOut de novo. Taxa já lançada manualmente como
+ * "Taxa de cartão" não gera linha — a saída manual já está na lista.
+ */
+export function buildCardFeeLines(
+  payments: CardFeePaymentLike[],
+  cashFlowTransactions: CashFlowExpenseLike[],
+  directExpenses: DirectExpenseLike[] = [],
+  clientNameByQuoteId: Record<string, string | undefined> = {},
+): CardFeeLine[] {
+  return uncoveredCardFeePayments(
+    payments,
+    cashFlowTransactions,
+    directExpenses,
+  ).map((payment) => {
+    const quoteId = payment.quote_id || "";
+    const clientName = quoteId ? clientNameByQuoteId[quoteId] : undefined;
+    const installments = Number(payment.installments) || 0;
+    const description =
+      `Taxa da maquininha Orçamento #${quoteId.slice(0, 8)}` +
+      (clientName ? ` - ${clientName}` : "") +
+      (installments > 1 ? ` (${installments}x)` : "");
+    return {
+      id: `card-fee-${payment.id || quoteId}`,
+      quote_id: payment.quote_id,
+      amount: cents(Number(payment.fee_amount) || 0) / 100,
+      transaction_date: payment.paid_at,
+      description,
+      category: "Taxa de cartão",
+    };
+  });
 }
 
 export interface CashBalanceInput {

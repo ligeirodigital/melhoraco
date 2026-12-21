@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cardFeesCashOut, computeCashBalance, directExpensesCashOut } from "./cashBalance";
+import { buildCardFeeLines, cardFeesCashOut, computeCashBalance, directExpensesCashOut } from "./cashBalance";
 
 describe("saldo de caixa acumulado", () => {
   it("mantém o saldo inicial e desconta despesas diretas", () => {
@@ -178,5 +178,92 @@ describe("saldo de caixa acumulado", () => {
     );
     // Uma taxa coberta pela despesa direta; a outra sai pelo fee_amount.
     expect(feeCashOut).toBeCloseTo(10, 2);
+  });
+
+  it("fluxo: Heloísa mostra entrada de R$ 227 e saída da taxa de R$ 9,54, saldo inalterado", () => {
+    // Caso real 20/12/2026: pedido R$ 227 pago (R$ 177 maquininha 2x +
+    // R$ 50 Pix), taxa real R$ 9,54 registrada no pagamento.
+    const payments = [
+      {
+        id: "pay-heloisa-cartao",
+        quote_id: "db3c3f3f-0000-0000-0000-000000000000",
+        fee_amount: 9.54,
+        installments: 2,
+        paid_at: "2026-12-20T14:42:00.000Z",
+      },
+      {
+        id: "pay-heloisa-pix",
+        quote_id: "db3c3f3f-0000-0000-0000-000000000000",
+        fee_amount: null,
+        installments: null,
+        paid_at: "2026-12-20T14:42:00.000Z",
+      },
+    ];
+    const lines = buildCardFeeLines(payments, [], [], {
+      "db3c3f3f-0000-0000-0000-000000000000": "Heloísa Costa",
+    });
+    expect(lines).toHaveLength(1);
+    expect(lines[0].amount).toBeCloseTo(9.54, 2);
+    expect(lines[0].category).toBe("Taxa de cartão");
+    expect(lines[0].transaction_date).toBe("2026-12-20T14:42:00.000Z");
+    expect(lines[0].description).toBe(
+      "Taxa da maquininha Orçamento #db3c3f3f - Heloísa Costa (2x)",
+    );
+
+    // Entrada sintética do pedido pago (bruto) menos a linha da taxa
+    // bate com o saldo líquido que a fórmula já calculava.
+    const { balance, feeCashOut } = computeCashBalance({
+      manualBalance: 0,
+      totalIncome: 227,
+      totalExpenses: 0,
+      directExpenses: [],
+      cashFlowTransactions: [],
+      cardFeePayments: payments,
+    });
+    expect(feeCashOut).toBeCloseTo(9.54, 2);
+    expect(balance).toBeCloseTo(227 - lines[0].amount, 2);
+    expect(balance).toBeCloseTo(217.46, 2);
+  });
+
+  it("fluxo: pagamento sem taxa não gera linha", () => {
+    const lines = buildCardFeeLines(
+      [
+        { id: "p1", quote_id: "q1", fee_amount: null, paid_at: "2026-12-20T14:00:00.000Z" },
+        { id: "p2", quote_id: "q2", fee_amount: 0, paid_at: "2026-12-20T14:00:00.000Z" },
+      ],
+      [],
+      [],
+    );
+    expect(lines).toHaveLength(0);
+  });
+
+  it("fluxo: taxa já lançada manualmente não gera segunda saída", () => {
+    const payments = [
+      {
+        id: "pay-1",
+        quote_id: "q1",
+        fee_amount: 9.54,
+        installments: 2,
+        paid_at: "2026-12-20T14:42:00.000Z",
+      },
+    ];
+    // Despesa manual paga no fluxo cobre a taxa: nenhuma linha sintética.
+    expect(
+      buildCardFeeLines(payments, [
+        {
+          amount: 9.54,
+          transaction_date: "2026-12-20T03:00:00.000Z",
+          category: "Taxa de cartão",
+          type: "expense",
+          status: "pago",
+        },
+      ]),
+    ).toHaveLength(0);
+    // Idem para despesa direta "Taxa de cartão".
+    expect(
+      buildCardFeeLines(payments, [], [
+        { amount: 9.54, expense_date: "2026-12-20", category: "Taxa de cartão" },
+      ]),
+    ).toHaveLength(0);
   });
 });
