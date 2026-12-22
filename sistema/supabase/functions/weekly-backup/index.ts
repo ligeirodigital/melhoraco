@@ -1,38 +1,27 @@
-// Backup automático semanal. Exporta tabelas críticas para CSV, zipa, envia para bucket privado "backups".
-// Autenticação: header x-cron-secret (CRON_SECRET) para chamadas do cron; usuário logado admin também aceito.
+// Backup automático semanal (pg_cron toda segunda 03:00 UTC). Versão 2:
+// - exporta TODAS as tabelas do schema melhoraco (menos app_secrets), lendo direto do Postgres em lotes,
+//   sem o limite de 1.000 linhas da API; whatsapp_webhook_events só os últimos 30 dias;
+// - confere cada tabela com count(*) e grava manifest.json no zip; diferença ou erro = backup "parcial";
+// - guarda no bucket privado melhoraco-backups (8 últimos) e, se configurada, faz cópia externa
+//   S3-compatível (Cloudflare R2, Backblaze B2, AWS) com as chaves backup_s3_* de melhoraco.app_secrets;
+// - backup parcial ou cópia externa com erro/não configurada → push para os admins + linha em webhook_logs.
+// Autenticação: header x-cron-secret (MELHORACO_CRON_SECRET, ou app_secrets.cron_secret) ou admin logado.
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.7.1";
 import JSZip from "https://esm.sh/jszip@3.10.1";
+import { AwsClient } from "https://esm.sh/aws4fetch@1.0.20";
+import postgres from "npm:postgres@3.4.4";
+import { alertText, buildManifest, csvHeader, csvRow, needsAlert, tablesToExport, type Manifest, type TableResult } from "../_shared/backup.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-cron-secret",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
-
-const TABLES = [
-  "quotes",
-  "quote_items",
-  "clients",
-  "products",
-  "payment_transactions",
-  "direct_expenses",
-  "cash_flow_transactions",
-] as const;
-
 const KEEP_LAST = 8;
-
-function toCsv(rows: Record<string, unknown>[]): string {
-  if (rows.length === 0) return "";
-  const cols = Object.keys(rows[0]);
-  const escape = (v: unknown) => {
-    if (v === null || v === undefined) return "";
-    const s = typeof v === "object" ? JSON.stringify(v) : String(v);
-    if (/[",\n\r]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
-    return s;
-  };
-  return [cols.join(","), ...rows.map((r) => cols.map((c) => escape(r[c])).join(","))].join("\n");
-}
+const BATCH = 1000;
+const json = (b: unknown, status = 200) =>
+  new Response(JSON.stringify(b), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
 
 serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
@@ -40,91 +29,118 @@ serve(async (req) => {
   const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
   const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
   const supabase = createClient(supabaseUrl, serviceKey, { db: { schema: "melhoraco" } });
-  // Segredo do cron: variável de ambiente ou tabela app_secrets (key = 'cron_secret').
-  let cronSecret = Deno.env.get("MELHORACO_CRON_SECRET") ?? "";
-  if (!cronSecret) {
-    const { data: sec } = await supabase.from("app_secrets").select("value").eq("key", "cron_secret").maybeSingle();
-    cronSecret = sec?.value ?? "";
-  }
+  const secret = async (key: string) =>
+    ((await supabase.from("app_secrets").select("value").eq("key", key).maybeSingle()).data?.value as string | undefined) ?? "";
 
-  // Autorização: cron secret OU admin autenticado
-  const providedCron = req.headers.get("x-cron-secret") ?? "";
-  let authorized = cronSecret && providedCron === cronSecret;
-
+  // Autorização: segredo do cron OU admin autenticado (igual à versão anterior).
+  const cronSecret = Deno.env.get("MELHORACO_CRON_SECRET") || (await secret("cron_secret"));
+  let authorized = !!cronSecret && (req.headers.get("x-cron-secret") ?? "") === cronSecret;
   if (!authorized) {
-    const authHeader = req.headers.get("Authorization") ?? "";
-    const token = authHeader.replace(/^Bearer\s+/i, "");
+    const token = (req.headers.get("Authorization") ?? "").replace(/^Bearer\s+/i, "");
     if (token) {
       const { data: userData } = await supabase.auth.getUser(token);
       if (userData?.user) {
-        const { data: profile } = await supabase
-          .from("profiles")
-          .select("role")
-          .eq("id", userData.user.id)
-          .maybeSingle();
+        const { data: profile } = await supabase.from("profiles").select("role").eq("id", userData.user.id).maybeSingle();
         authorized = profile?.role === "admin";
       }
     }
   }
+  if (!authorized) return json({ error: "unauthorized" }, 401);
 
-  if (!authorized) {
-    return new Response(JSON.stringify({ error: "unauthorized" }), {
-      status: 401,
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
-    });
-  }
-
+  const sql = postgres(Deno.env.get("SUPABASE_DB_URL")!, { max: 1, prepare: false });
   try {
     const zip = new JSZip();
-    const stats: Record<string, number> = {};
+    const all = await sql<{ table_name: string }[]>`
+      select table_name from information_schema.tables where table_schema = 'melhoraco' and table_type = 'BASE TABLE'`;
+    const results: TableResult[] = [];
 
-    for (const table of TABLES) {
-      const { data, error } = await supabase.from(table).select("*");
-      if (error) {
-        console.error(`[weekly-backup] ${table}:`, error.message);
-        stats[table] = -1;
-        continue;
+    for (const { table, sinceDays } of tablesToExport(all.map((r) => r.table_name))) {
+      const res: TableResult = { table, expected: 0, written: 0, sinceDays };
+      try {
+        const where = sinceDays ? sql`where created_at >= now() - make_interval(days => ${sinceDays})` : sql``;
+        const [{ n }] = await sql<{ n: string }[]>`select count(*)::bigint as n from melhoraco.${sql(table)} ${where}`;
+        res.expected = Number(n);
+        const cols = (await sql<{ column_name: string }[]>`
+          select column_name from information_schema.columns
+           where table_schema = 'melhoraco' and table_name = ${table} order by ordinal_position`).map((c) => c.column_name);
+        const lines: string[] = [csvHeader(cols)];
+        // Cursor em lotes: nada de limite de 1.000 linhas da API REST.
+        await sql`select * from melhoraco.${sql(table)} ${where}`.cursor(BATCH, (rows: Record<string, unknown>[]) => {
+          for (const r of rows) lines.push(csvRow(cols, r));
+          res.written += rows.length;
+        });
+        zip.file(`${table}.csv`, lines.join("\n"));
+      } catch (e) {
+        res.error = (e as Error).message.slice(0, 200);
       }
-      const rows = data ?? [];
-      zip.file(`${table}.csv`, toCsv(rows as Record<string, unknown>[]));
-      stats[table] = rows.length;
+      results.push(res);
     }
 
-    zip.file(
-      "manifest.json",
-      JSON.stringify({ generated_at: new Date().toISOString(), tables: stats }, null, 2),
-    );
-
+    // Manifesto provisório (a cópia externa ainda não aconteceu) vai junto no zip.
+    const now = new Date();
+    const p2 = (n: number) => String(n).padStart(2, "0");
+    const filename = `backup_${now.getUTCFullYear()}-${p2(now.getUTCMonth() + 1)}-${p2(now.getUTCDate())}_${p2(now.getUTCHours())}${p2(now.getUTCMinutes())}.zip`;
+    zip.file("manifest.json", JSON.stringify(buildManifest(results, { status: "nao_configurada", detail: "preenchido após o envio" }), null, 2));
     const zipBlob = await zip.generateAsync({ type: "uint8array", compression: "DEFLATE" });
 
-    const now = new Date();
-    const stamp = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}-${String(now.getUTCDate()).padStart(2, "0")}_${String(now.getUTCHours()).padStart(2, "0")}${String(now.getUTCMinutes()).padStart(2, "0")}`;
-    const filename = `backup_${stamp}.zip`;
-
-    const { error: upErr } = await supabase.storage
-      .from("melhoraco-backups")
+    const { error: upErr } = await supabase.storage.from("melhoraco-backups")
       .upload(filename, zipBlob, { contentType: "application/zip", upsert: false });
     if (upErr) throw upErr;
 
-    // Retenção: mantém os últimos KEEP_LAST arquivos
-    const { data: list } = await supabase.storage.from("melhoraco-backups").list("", { limit: 100 });
-    if (list && list.length > KEEP_LAST) {
-      const sorted = [...list].sort((a, b) => (a.created_at! < b.created_at! ? 1 : -1));
-      const toDelete = sorted.slice(KEEP_LAST).map((f) => f.name);
-      if (toDelete.length > 0) {
-        await supabase.storage.from("melhoraco-backups").remove(toDelete);
+    // Cópia externa (S3-compatível). Sem as chaves, fica "nao_configurada" e avisa.
+    let external: Manifest["external"] = { status: "nao_configurada" };
+    const [endpoint, bucket, accessKeyId, secretAccessKey, region] = await Promise.all(
+      ["backup_s3_endpoint", "backup_s3_bucket", "backup_s3_access_key", "backup_s3_secret_key", "backup_s3_region"].map(secret));
+    if (endpoint && bucket && accessKeyId && secretAccessKey) {
+      try {
+        const aws = new AwsClient({ accessKeyId, secretAccessKey, service: "s3", region: region || "auto" });
+        const r = await aws.fetch(`${endpoint.replace(/\/+$/, "")}/${bucket}/melhoraco/${filename}`, {
+          method: "PUT", body: zipBlob, headers: { "Content-Type": "application/zip" },
+        });
+        external = r.ok ? { status: "ok" } : { status: "erro", detail: `HTTP ${r.status}` };
+      } catch (e) {
+        external = { status: "erro", detail: (e as Error).message.slice(0, 120) };
       }
     }
+    const manifest = buildManifest(results, external);
 
-    return new Response(
-      JSON.stringify({ ok: true, filename, size_bytes: zipBlob.byteLength, tables: stats }),
-      { headers: { ...corsHeaders, "Content-Type": "application/json" } },
-    );
+    // Mantém os 8 mais recentes no bucket.
+    const { data: list } = await supabase.storage.from("melhoraco-backups").list("", { limit: 100 });
+    if (list && list.length > KEEP_LAST) {
+      const toDelete = [...list].sort((a, b) => (a.created_at! < b.created_at! ? 1 : -1)).slice(KEEP_LAST).map((f) => f.name);
+      if (toDelete.length) await supabase.storage.from("melhoraco-backups").remove(toDelete);
+    }
+
+    await supabase.from("webhook_logs").insert({
+      provider: "backup",
+      status: needsAlert(manifest) ? `alerta: ${manifest.status}/${manifest.external.status}` : "ok",
+      payload: { filename, bytes: zipBlob.byteLength, status: manifest.status, external: manifest.external, problems: manifest.problems,
+                 tables: manifest.tables.length, rows: manifest.tables.reduce((s, t) => s + t.written, 0) },
+    });
+    if (needsAlert(manifest)) {
+      const pushSecret = await secret("push_secret");
+      await fetch(`${supabaseUrl}/functions/v1/melhoraco-push`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-push-secret": pushSecret },
+        body: JSON.stringify({ kind: "backup_alert", text: alertText(manifest) }),
+      }).catch((e) => console.error("[weekly-backup] push", e));
+    }
+
+    return json({ ok: true, filename, bytes: zipBlob.byteLength, status: manifest.status, external: manifest.external.status,
+                  problems: manifest.problems, tables: manifest.tables.length });
   } catch (e) {
     console.error("[weekly-backup]", e);
-    return new Response(JSON.stringify({ error: (e as Error).message }), {
-      status: 500,
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
-    });
+    // Falha total também avisa.
+    try {
+      await supabase.from("webhook_logs").insert({ provider: "backup", status: "erro", payload: { error: (e as Error).message } });
+      const pushSecret = await secret("push_secret");
+      await fetch(`${supabaseUrl}/functions/v1/melhoraco-push`, {
+        method: "POST", headers: { "Content-Type": "application/json", "x-push-secret": pushSecret },
+        body: JSON.stringify({ kind: "backup_alert", text: `Backup semanal falhou: ${(e as Error).message.slice(0, 120)}` }),
+      });
+    } catch { /* sem mais o que fazer */ }
+    return json({ error: (e as Error).message }, 500);
+  } finally {
+    await sql.end({ timeout: 5 }).catch(() => {});
   }
 });

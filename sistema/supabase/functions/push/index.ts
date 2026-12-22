@@ -163,6 +163,16 @@ Deno.serve(async (req) => {
       url: `/sistema/quotes/${String(body.quote_id)}`,
       tag: `pay-on-delivery-${String(body.quote_id)}`,
     };
+  } else if (kind === "backup_alert") {
+    // Backup semanal parcial, com falha ou sem cópia externa (melhoraco-weekly-backup) -> administradores.
+    const { data: admins } = await db.from("user_roles").select("user_id").eq("role", "admin");
+    userIds = (admins ?? []).map((a: { user_id: string }) => a.user_id);
+    message = {
+      title: "⚠️ Backup semanal precisa de atenção",
+      body: String(body.text ?? "Confira o último backup em Configurações → Backups.").slice(0, 180),
+      url: "/sistema/settings",
+      tag: "backup-alert",
+    };
   } else {
     return json({ ok: false, reason: "invalid_kind" }, 400);
   }
