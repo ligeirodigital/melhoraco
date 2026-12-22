@@ -1,6 +1,6 @@
 // Link do motoboy (/entrega/<token>): tipos e regras puras da página e da mensagem de WhatsApp.
 
-export const DELIVERY_TOKEN_RE = /^[a-z0-9]{12}$/;
+export const DELIVERY_TOKEN_RE = /^[a-z0-9]{12,24}$/;
 
 /** Resposta de melhoraco.public_delivery_link. Link vencido/revogado traz só o status. */
 export type DeliveryLink =
