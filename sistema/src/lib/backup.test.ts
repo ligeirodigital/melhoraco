@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { alertText, buildManifest, csvHeader, csvRow, needsAlert, tablesToExport } from "../../supabase/functions/_shared/backup";
+import { alertText, buildManifest, columnsToExport, csvHeader, csvRow, needsAlert, tablesToExport } from "../../supabase/functions/_shared/backup";
 
 describe("backup semanal", () => {
+  it("tira só a coluna raw de whatsapp_messages", () => {
+    expect(columnsToExport("whatsapp_messages", ["id", "body", "raw", "created_at"])).toEqual(["id", "body", "created_at"]);
+    expect(columnsToExport("quotes", ["id", "raw"])).toEqual(["id", "raw"]);
+  });
+
   it("exporta todas as tabelas menos os segredos e o log bruto do webhook", () => {
     const t = tablesToExport(["quotes", "app_secrets", "whatsapp_webhook_events", "whatsapp_messages", "clients"]);
     expect(t).toEqual([

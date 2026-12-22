@@ -1,5 +1,6 @@
 // Backup automático semanal (pg_cron toda segunda 03:00 UTC). Versão 2:
-// - exporta TODAS as tabelas do schema melhoraco (menos app_secrets e o log bruto whatsapp_webhook_events),
+// - exporta TODAS as tabelas do schema melhoraco (menos app_secrets e o log bruto whatsapp_webhook_events;
+//   de whatsapp_messages sai sem a coluna raw),
 //   lendo direto do Postgres em lotes, sem o limite de 1.000 linhas da API;
 // - confere cada tabela com count(*) e grava manifest.json no zip; diferença ou erro = backup "parcial";
 // - guarda no bucket privado melhoraco-backups (8 últimos) e, se configurada, faz cópia externa
@@ -11,7 +12,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.7.1";
 import JSZip from "https://esm.sh/jszip@3.10.1";
 import { AwsClient } from "https://esm.sh/aws4fetch@1.0.20";
 import postgres from "npm:postgres@3.4.4";
-import { alertText, buildManifest, csvHeader, csvRow, needsAlert, tablesToExport, type Manifest, type TableResult } from "../_shared/backup.ts";
+import { alertText, buildManifest, columnsToExport, csvHeader, csvRow, needsAlert, tablesToExport, type Manifest, type TableResult } from "../_shared/backup.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -63,9 +64,12 @@ serve(async (req) => {
         const cols = (await sql<{ column_name: string }[]>`
           select column_name from information_schema.columns
            where table_schema = 'melhoraco' and table_name = ${table} order by ordinal_position`).map((c) => c.column_name);
+        const allCols = cols.slice();
+        cols.splice(0, cols.length, ...columnsToExport(table, allCols));
+        if (cols.length < allCols.length) res.omittedColumns = allCols.filter((c) => !cols.includes(c));
         const lines: string[] = [csvHeader(cols)];
         // Cursor em lotes: nada de limite de 1.000 linhas da API REST.
-        await sql`select * from melhoraco.${sql(table)} ${where}`.cursor(BATCH, (rows: Record<string, unknown>[]) => {
+        await sql`select ${sql(cols)} from melhoraco.${sql(table)} ${where}`.cursor(BATCH, (rows: Record<string, unknown>[]) => {
           for (const r of rows) lines.push(csvRow(cols, r));
           res.written += rows.length;
         });

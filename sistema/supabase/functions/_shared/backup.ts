@@ -8,6 +8,15 @@
  */
 export const BACKUP_EXCLUDED = new Set(["app_secrets", "whatsapp_webhook_events"]);
 
+/**
+ * Colunas que ficam fora do zip. whatsapp_messages.raw é o payload bruto da Evolution (~46 MB) e estoura o
+ * limite de CPU da função; texto, telefone, status e datas da mensagem continuam no backup.
+ */
+export const BACKUP_EXCLUDED_COLUMNS: Record<string, string[]> = { whatsapp_messages: ["raw"] };
+
+export const columnsToExport = (table: string, cols: string[]) =>
+  cols.filter((c) => !(BACKUP_EXCLUDED_COLUMNS[table] ?? []).includes(c));
+
 /** Tabelas grandes com janela: só os últimos N dias (vazio por enquanto). */
 export const BACKUP_WINDOWED: Record<string, number> = {};
 
@@ -27,7 +36,7 @@ const cell = (v: unknown): string => {
 export const csvHeader = (cols: string[]) => cols.map(cell).join(",");
 export const csvRow = (cols: string[], row: Record<string, unknown>) => cols.map((c) => cell(row[c])).join(",");
 
-export interface TableResult { table: string; expected: number; written: number; sinceDays: number | null; error?: string }
+export interface TableResult { table: string; expected: number; written: number; sinceDays: number | null; omittedColumns?: string[]; error?: string }
 
 export interface Manifest {
   version: 2;
