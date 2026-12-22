@@ -31,8 +31,10 @@ describe("identificador da cobrança do motoboy", () => {
 });
 
 describe("página e mensagem do motoboy", () => {
-  it("aceita só o token de 12 caracteres", () => {
+  it("aceita o token antigo (12) e o novo (20), e nada fora disso", () => {
     expect(DELIVERY_TOKEN_RE.test("jzyaph9qs69n")).toBe(true);
+    expect(DELIVERY_TOKEN_RE.test("jzyaph9qs69nk7gbt49v")).toBe(true);
+    expect(DELIVERY_TOKEN_RE.test("a".repeat(25))).toBe(false);
     expect(DELIVERY_TOKEN_RE.test("abc12345")).toBe(false); // pay_code do cliente
     expect(DELIVERY_TOKEN_RE.test("JZYAPH9QS69N")).toBe(false);
   });
