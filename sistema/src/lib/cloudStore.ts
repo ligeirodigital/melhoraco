@@ -635,7 +635,8 @@ export async function fetchExpenses(): Promise<DbExpense[]> {
     .select("*")
     .order("expense_date", { ascending: false });
   if (error) throw error;
-  return data ?? [];
+  // delivery_method vem como texto do banco; a trava direct_expenses_delivery_method_check garante os 4 valores.
+  return (data ?? []) as DbExpense[];
 }
 
 export async function saveExpense(expense: Partial<DbExpense>) {
