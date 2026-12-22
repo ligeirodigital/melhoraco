@@ -1,6 +1,6 @@
 // Backup automático semanal (pg_cron toda segunda 03:00 UTC). Versão 2:
-// - exporta TODAS as tabelas do schema melhoraco (menos app_secrets), lendo direto do Postgres em lotes,
-//   sem o limite de 1.000 linhas da API; whatsapp_webhook_events só os últimos 30 dias;
+// - exporta TODAS as tabelas do schema melhoraco (menos app_secrets e o log bruto whatsapp_webhook_events),
+//   lendo direto do Postgres em lotes, sem o limite de 1.000 linhas da API;
 // - confere cada tabela com count(*) e grava manifest.json no zip; diferença ou erro = backup "parcial";
 // - guarda no bucket privado melhoraco-backups (8 últimos) e, se configurada, faz cópia externa
 //   S3-compatível (Cloudflare R2, Backblaze B2, AWS) com as chaves backup_s3_* de melhoraco.app_secrets;

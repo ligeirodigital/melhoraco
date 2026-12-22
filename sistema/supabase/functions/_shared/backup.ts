@@ -1,10 +1,15 @@
 // Regras puras do backup semanal (testadas no vitest): o que exportar, CSV e manifesto.
 
-/** Nunca vão para o zip: segredos (o zip sai do banco e pode ir para fora). */
-export const BACKUP_EXCLUDED = new Set(["app_secrets"]);
+/**
+ * Nunca vão para o zip:
+ * - app_secrets: segredos (o zip sai do banco e pode ir para fora);
+ * - whatsapp_webhook_events: log bruto do que chega da Evolution (~81 MB em 30 dias, estoura a memória da
+ *   função); as conversas em si estão em whatsapp_messages, que entra no backup.
+ */
+export const BACKUP_EXCLUDED = new Set(["app_secrets", "whatsapp_webhook_events"]);
 
-/** Tabelas de evento bruto: só os últimos N dias (o resto já é limpo por melhoraco-limpa-logs). */
-export const BACKUP_WINDOWED: Record<string, number> = { whatsapp_webhook_events: 30 };
+/** Tabelas grandes com janela: só os últimos N dias (vazio por enquanto). */
+export const BACKUP_WINDOWED: Record<string, number> = {};
 
 export function tablesToExport(all: string[]): { table: string; sinceDays: number | null }[] {
   return all

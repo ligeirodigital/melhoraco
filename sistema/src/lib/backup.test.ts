@@ -2,12 +2,12 @@ import { describe, expect, it } from "vitest";
 import { alertText, buildManifest, csvHeader, csvRow, needsAlert, tablesToExport } from "../../supabase/functions/_shared/backup";
 
 describe("backup semanal", () => {
-  it("exporta todas as tabelas menos os segredos, com janela nos eventos brutos", () => {
-    const t = tablesToExport(["quotes", "app_secrets", "whatsapp_webhook_events", "clients"]);
+  it("exporta todas as tabelas menos os segredos e o log bruto do webhook", () => {
+    const t = tablesToExport(["quotes", "app_secrets", "whatsapp_webhook_events", "whatsapp_messages", "clients"]);
     expect(t).toEqual([
       { table: "clients", sinceDays: null },
       { table: "quotes", sinceDays: null },
-      { table: "whatsapp_webhook_events", sinceDays: 30 },
+      { table: "whatsapp_messages", sinceDays: null },
     ]);
   });
 
