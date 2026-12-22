@@ -1,0 +1,14 @@
+-- C2 (22/12/2026): aposenta a chave Pix manual (Nubank). O checkout é só InfinitePay.
+-- Antes (lido em 22/12): get_public_pix_settings() SECURITY DEFINER, executável por anon, devolvia
+-- nubank_pix_key/nubank_pix_name (vazios: 0 chaves preenchidas); nenhum chamador no código; 0 transações Nubank/Mercado Pago.
+-- A coluna business_settings.nubank_pix_key fica (sem apagar dado).
+--
+-- Rollback:
+--   CREATE OR REPLACE FUNCTION melhoraco.get_public_pix_settings() RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER
+--   SET search_path TO 'melhoraco', 'public' AS $f$
+--     SELECT jsonb_build_object('pix_key', s.nubank_pix_key, 'pix_name', s.nubank_pix_name)
+--     FROM melhoraco.business_settings s
+--     WHERE s.user_id = (SELECT id FROM melhoraco.profiles WHERE role = 'admin' ORDER BY created_at ASC LIMIT 1) LIMIT 1;
+--   $f$;
+--   GRANT EXECUTE ON FUNCTION melhoraco.get_public_pix_settings() TO anon, authenticated;
+drop function if exists melhoraco.get_public_pix_settings();

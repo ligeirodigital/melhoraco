@@ -2,6 +2,7 @@
 // Recebe {quote_id, token, messages} e responde streaming via Lovable AI Gateway.
 // verify_jwt = false (portal público), mas valida client_view_token contra o banco.
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { buildQuoteChatPrompt, type QuoteForPrompt } from "../_shared/quoteChatPrompt.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.7.1";
 
 const corsHeaders = {
@@ -78,38 +79,8 @@ serve(async (req) => {
       });
     }
 
-    const { data: settings } = await supabase
-      .from("business_settings")
-      .select("*")
-      .maybeSingle();
-
-    // Monta system prompt
-    const itens = (quote.quote_items || [])
-      .map((i: any) => `- ${i.quantity}x ${i.products?.name ?? "item"} @ R$ ${Number(i.unit_price).toFixed(2)}`)
-      .join("\n");
-
-    const systemPrompt = `Você é a assistente virtual da Melhoraço, ajudando o cliente ${(quote as any).clients?.name ?? ""} a tirar dúvidas sobre o orçamento dele.
-
-Dados do orçamento:
-- Status: ${quote.status}
-- Total: R$ ${Number(quote.total_amount ?? 0).toFixed(2)}
-- Frete: R$ ${Number(quote.delivery_fee ?? 0).toFixed(2)}
-- Instalação: R$ ${Number(quote.installation_fee ?? 0).toFixed(2)}
-- Prazo de entrega: ${quote.delivery_deadline ?? "a combinar"}
-- Garantia: ${quote.warranty_months ?? 12} meses
-- Observações: ${quote.notes ?? "nenhuma"}
-Itens:
-${itens || "(sem itens listados)"}
-
-Contato da empresa:
-- PIX (Nubank): ${settings?.nubank_pix_key ?? "sob consulta"}
-- Formas de pagamento: PIX, cartão via InfinityPay (parcelamento disponível).
-
-Regras:
-- Seja breve, cordial e responda em português brasileiro.
-- Só fale sobre este orçamento, produtos da Melhoraço, pagamento, prazo, garantia e instalação.
-- Se o cliente pedir desconto ou alteração de itens, oriente-o a falar diretamente pelo WhatsApp — você não pode alterar o orçamento.
-- Nunca invente valores; se não souber, diga que vai verificar.`;
+    // Prompt montado em _shared/quoteChatPrompt.ts (pagamento só pelo link da InfinitePay).
+    const systemPrompt = buildQuoteChatPrompt(quote as QuoteForPrompt);
 
     const upstream = await fetch(`${(Deno.env.get("MELHORACO_AI_BASE_URL") ?? "https://api.openai.com/v1").replace(/\/+$/, "")}/chat/completions`, {
       method: "POST",

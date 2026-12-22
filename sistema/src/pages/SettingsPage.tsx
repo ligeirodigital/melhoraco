@@ -473,8 +473,6 @@ export default function SettingsPage() {
   const [newCost, setNewCost] = useState("");
   const [newStock, setNewStock] = useState("");
   const [newMinStock, setNewMinStock] = useState("5");
-  const [nubankPixKey, setNubankPixKey] = useState("");
-  const [nubankPixName, setNubankPixName] = useState("");
   const [infinitypayHandle, setInfinitypayHandle] = useState("");
   const [infinitypaySandbox, setInfinitypaySandbox] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -539,8 +537,6 @@ export default function SettingsPage() {
       setMonthlyExpenses(settings.data.monthly_expenses.toString());
       setProfitsDistribution((settings.data as any).profits_distribution?.toString() || "0");
       setLogoUrl(settings.data.logo_url || null);
-      setNubankPixKey((settings.data as any).nubank_pix_key || "");
-      setNubankPixName((settings.data as any).nubank_pix_name || "");
       setManualBalance((settings.data as any).manual_balance?.toString() || "0");
       // Prioriza valor persistido no banco; fallback para localStorage (compatibilidade)
       const dbHandle = (settings.data as any).infinitypay_handle;
@@ -653,8 +649,6 @@ export default function SettingsPage() {
         tax_rate: Number(taxRate),
         monthly_expenses: Number(monthlyExpenses),
         profits_distribution: Number(profitsDistribution),
-        nubank_pix_key: nubankPixKey,
-        nubank_pix_name: nubankPixName,
         manual_balance: Number(manualBalance),
         infinitypay_handle: infinitypayHandle.trim().replace(/^@/, "") || null,
         infinitypay_sandbox: infinitypaySandbox,
@@ -1212,32 +1206,6 @@ export default function SettingsPage() {
 
                 <div className="grid md:grid-cols-2 gap-10">
                    <div className="space-y-6">
-                      <div className="space-y-2">
-                        <label className="text-[10px] font-black uppercase text-slate-400 ml-4 tracking-widest flex items-center gap-2">
-                           <CreditCard className="w-3 h-3 text-primary" /> Chave PIX Nubank
-                        </label>
-                        <Input 
-                           placeholder="Sua chave PIX" 
-                           value={nubankPixKey}
-                           onChange={e => setNubankPixKey(e.target.value)}
-                           className="h-16 rounded-2xl bg-muted border-none focus-visible:ring-primary/20 text-xl font-black text-foreground"
-                        />
-                        <p className="text-[10px] text-slate-400 font-bold ml-4">Usada para integração de pagamentos Nubank.</p>
-                      </div>
-
-                      <div className="space-y-2">
-                        <label className="text-[10px] font-black uppercase text-slate-400 ml-4 tracking-widest flex items-center gap-2">
-                           <User className="w-3 h-3 text-primary" /> Nome do Favorecido (PIX)
-                        </label>
-                        <Input 
-                           placeholder="Nome completo do recebedor" 
-                           value={nubankPixName}
-                           onChange={e => setNubankPixName(e.target.value)}
-                           className="h-16 rounded-2xl bg-muted border-none focus-visible:ring-primary/20 text-xl font-black text-foreground"
-                        />
-                        <p className="text-[10px] text-slate-400 font-bold ml-4">Nome que aparecerá no QR Code PIX.</p>
-                      </div>
-
                       <div className="space-y-2">
                         <label className="text-[10px] font-black uppercase text-slate-400 ml-4 tracking-widest flex items-center gap-2">
                            <Zap className="w-3 h-3 text-primary" /> Handle InfinityPay (Cartão)
