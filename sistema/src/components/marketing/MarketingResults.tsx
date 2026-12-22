@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { BarChart3, ChevronDown, Info, Settings2 } from "lucide-react";
+import { AlertTriangle, BarChart3, ChevronDown, Info, Settings2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -12,7 +12,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { cn } from "@/lib/utils";
 import { toErrorMessage } from "@/lib/reportError";
 import {
-  ATTR_METHOD_LABEL, compareMetaGoogle, derive, estimatedResult, isoDay, normalizeChannels, totalRow, weekRange,
+  ATTR_METHOD_LABEL, compareMetaGoogle, derive, estimatedResult, isoDay, metaExpenseDay, normalizeChannels, spendWarnings, totalRow, weekRange,
   type ChannelRow,
 } from "@/lib/marketingMetrics";
 
@@ -75,11 +75,33 @@ export function MarketingResults() {
     },
   });
 
+  // Conferência do diário de anúncios (últimos 30 dias): dia da Meta incompleto e Google sem lançamento.
+  const spendCheck = useQuery({
+    queryKey: ["marketing-spend-check"],
+    retry: false,
+    queryFn: async () => {
+      const since = isoDay(new Date(Date.now() - 30 * 86_400_000));
+      const [daily, exp] = await Promise.all([
+        supabase.from("ad_spend_daily" as never).select("day, channel, spend").gte("day", since),
+        supabase.from("direct_expenses").select("description, amount").eq("category", "Marketing").like("description", "Meta Ads%").gte("expense_date", since),
+      ]);
+      if (daily.error) throw daily.error;
+      if (exp.error) throw exp.error;
+      return {
+        daily: ((daily.data ?? []) as unknown as { day: string; channel: string; spend: number }[]),
+        metaExpenses: (exp.data ?? []).flatMap((e) => { const day = metaExpenseDay(e.description ?? ""); return day ? [{ day, amount: Number(e.amount) }] : []; }),
+      };
+    },
+  });
+
   const r = results.data;
+  const warnings = useMemo(() => spendCheck.data
+    ? spendWarnings({ ...spendCheck.data, today: isoDay(new Date()), googleActive: Number(r?.settings?.google_daily_budget ?? 0) > 0 })
+    : [], [spendCheck.data, r]);
   const rows = useMemo(() => normalizeChannels(r?.channels ?? []), [r]);
   const total = useMemo(() => totalRow(rows), [rows]);
   const cmp = useMemo(() => compareMetaGoogle(rows), [rows]);
-  const refresh = () => { qc.invalidateQueries({ queryKey: ["marketing-results"] }); qc.invalidateQueries({ queryKey: ["marketing-weeks"] }); };
+  const refresh = () => { qc.invalidateQueries({ queryKey: ["marketing-results"] }); qc.invalidateQueries({ queryKey: ["marketing-weeks"] }); qc.invalidateQueries({ queryKey: ["marketing-spend-check"] }); };
 
   if (results.error) {
     return <div className="rounded-3xl border bg-white p-6 text-sm text-muted-foreground">Só administradores veem o painel de resultados.</div>;
@@ -125,6 +147,8 @@ export function MarketingResults() {
         <div className="h-40 rounded-3xl bg-slate-50 animate-pulse" />
       ) : (
         <>
+          {warnings.length > 0 && <SpendWarnings items={warnings} />}
+
           {/* Resumo */}
           <section className="grid grid-cols-2 lg:grid-cols-4 gap-2">
             <Tile label="Investimento (com imposto)" value={brl(total.spend)}
@@ -388,6 +412,25 @@ function OrdersList({ orders, onChanged }: { orders: Results["orders"]; onChange
           ))}
         </div>
       )}
+    </section>
+  );
+}
+
+/** Avisos do diário de anúncios: o lucro e o custo por pedido usam esse diário. */
+function SpendWarnings({ items }: { items: ReturnType<typeof spendWarnings> }) {
+  const dm = (d: string) => d.split("-").reverse().slice(0, 2).join("/");
+  return (
+    <section className="rounded-3xl border border-amber-200 bg-amber-50 p-4 text-sm space-y-1.5">
+      <div className="flex items-center gap-2 font-black text-amber-900"><AlertTriangle className="w-4 h-4" />Diário de anúncios incompleto</div>
+      {items.map((w, i) => w.kind === "meta_incompleto" ? (
+        <p key={i} className="text-amber-900">
+          Meta {dm(w.day!)}: diário {brl(w.diary!)}, despesa lançada {brl(w.expense!)} (sem imposto). O lucro do período fica errado até a tarefa das 7h52 regravar o dia.
+        </p>
+      ) : (
+        <p key={i} className="text-amber-900">
+          Google: {w.lastDay ? `último gasto lançado em ${dm(w.lastDay)}` : "nenhum gasto lançado"}. Lance o custo de cada dia em "Lançar investimento do Google", abaixo.
+        </p>
+      ))}
     </section>
   );
 }

@@ -133,3 +133,59 @@ export function weekRange(today: Date): { from: string; to: string } {
 export function isoDay(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
+
+// ---------------------------------------------------------------- conferência do gasto diário
+
+export interface DailySpend { day: string; channel: string; spend: number }
+export interface SpendWarning {
+  kind: "meta_incompleto" | "google_sem_lancamento";
+  day?: string;
+  /** Meta: valor no diário (sem imposto) e na despesa direta lançada pela tarefa diária. */
+  diary?: number;
+  expense?: number;
+  /** Google: último dia com gasto lançado (null = nunca). */
+  lastDay?: string | null;
+}
+
+const round2 = (v: number) => Math.round(v * 100) / 100;
+
+/**
+ * Avisos do diário de anúncios:
+ * - Meta: dia em que o diário (ad_spend_daily) difere mais de R$ 1 da despesa "Meta Ads – dd/mm/aaaa"
+ *   (a despesa vem da planilha, conferida na Meta). Pega captura feita cedo e nunca atualizada (ex.: 17/12).
+ * - Google: há investimento recente (despesa ou campanha ligada) mas nenhum gasto lançado no diário
+ *   nos últimos `googleDays` dias.
+ * `today` é a data local (AAAA-MM-DD); o dia de hoje nunca entra (ainda está aberto).
+ */
+export function spendWarnings(p: {
+  daily: DailySpend[];
+  metaExpenses: { day: string; amount: number }[];
+  today: string;
+  googleActive: boolean;
+  googleDays?: number;
+}): SpendWarning[] {
+  const out: SpendWarning[] = [];
+  const diary = new Map<string, number>();
+  for (const d of p.daily) if (d.channel === "meta" && d.day < p.today) diary.set(d.day, (diary.get(d.day) ?? 0) + Number(d.spend || 0));
+  for (const e of p.metaExpenses) {
+    if (e.day >= p.today) continue;
+    const v = round2(diary.get(e.day) ?? 0);
+    const x = round2(Number(e.amount || 0));
+    if (Math.abs(v - x) > 1) out.push({ kind: "meta_incompleto", day: e.day, diary: v, expense: x });
+  }
+  out.sort((a, b) => (a.day! < b.day! ? -1 : 1));
+  if (p.googleActive) {
+    const g = p.daily.filter((d) => d.channel.startsWith("google") && Number(d.spend) > 0).map((d) => d.day).sort();
+    const last = g.length ? g[g.length - 1] : null;
+    const limit = new Date(`${p.today}T12:00:00Z`);
+    limit.setUTCDate(limit.getUTCDate() - (p.googleDays ?? 2));
+    if (!last || last < limit.toISOString().slice(0, 10)) out.push({ kind: "google_sem_lancamento", lastDay: last });
+  }
+  return out;
+}
+
+/** "Meta Ads – 17/12/2026" → "2026-12-17" (descrição gravada pela tarefa diária). */
+export function metaExpenseDay(description: string): string | null {
+  const m = /Meta Ads\s*[–-]\s*(\d{2})\/(\d{2})\/(\d{4})/.exec(description ?? "");
+  return m ? `${m[3]}-${m[2]}-${m[1]}` : null;
+}
