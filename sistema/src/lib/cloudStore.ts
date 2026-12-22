@@ -733,7 +733,7 @@ export async function fetchBusinessSettings(userId: string): Promise<DbBusinessS
   return data;
 }
 
-export async function upsertBusinessSettings(userId: string, settings: { tax_rate: number; monthly_expenses: number; logo_url?: string | null; nubank_pix_key?: string | null; nubank_pix_name?: string | null; manual_balance?: number }) {
+export async function upsertBusinessSettings(userId: string, settings: { tax_rate: number; monthly_expenses: number; logo_url?: string | null; manual_balance?: number }) {
   const { error } = await supabase
     .from("business_settings")
     .upsert({
@@ -741,8 +741,6 @@ export async function upsertBusinessSettings(userId: string, settings: { tax_rat
       tax_rate: settings.tax_rate,
       monthly_expenses: settings.monthly_expenses,
       logo_url: settings.logo_url,
-      nubank_pix_key: settings.nubank_pix_key,
-      nubank_pix_name: settings.nubank_pix_name,
       manual_balance: settings.manual_balance
     }, { onConflict: "user_id" });
   if (error) throw error;
