@@ -394,9 +394,16 @@ function saveClick(ref){
     body: JSON.stringify(body) }).catch(function(){});
   return Promise.race([req, new Promise(function(r){ setTimeout(r, 900); })]); // não deixa a pessoa esperando
 }
+function igMuseCode(){
+  var t = memory.last;
+  if (!t || (t.utm_campaign || "").toLowerCase() !== "muse_instagram") return null;
+  var c = (t.utm_content || "").toLowerCase(), m = c.match(/^(post|story|direct|reel)[_-](\d{8})$/);
+  if (m) return "IG-MUSE-" + m[1].toUpperCase() + "-" + m[2];
+  return c === "bio" ? "IG-MUSE-BIO" : "IG-MUSE";
+}
 function goWhatsApp(e, msg){
   e.preventDefault();
-  var ref = newRef(), text = msg + "\nReferência: " + ref;
+  var ref = newRef(), ig = igMuseCode(), text = msg + (ig ? "\nCódigo: " + ig : "") + "\nReferência: " + ref;
   var desktop = window.matchMedia("(min-width: 960px)").matches, win = null;
   if (desktop) { try { win = window.open("about:blank", "_blank"); } catch(err){} } // no celular abre o app na mesma aba
   if (tagsOn) {
