@@ -5,6 +5,8 @@ import { PaymentsCard } from "@/components/quote/PaymentsCard";
 import { PaymentSummary } from "@/components/quote/PaymentSummary";
 import { appUrl } from "@/lib/appUrl";
 import { leadOriginLabel } from "@/lib/attribution";
+import { duplicateQuoteBase } from "@/lib/duplicateQuote";
+import { CopyPlus } from "lucide-react";
 import { supabase, FN_PREFIX } from "@/integrations/supabase/client";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { POLL, queryKeys } from "@/lib/queryKeys";
@@ -400,10 +402,22 @@ const QuoteViewPage = () => {
                   <motion.button 
                     whileHover={{ scale: 1.1 }}
                     whileTap={{ scale: 0.9 }}
-                    onClick={() => navigate("/new", { state: { duplicateFrom: quote, isEditing: true } })} 
+                    onClick={() => navigate("/new", { state: { duplicateFrom: quote, isEditing: true } })}
+                    title="Editar este pedido"
+                    aria-label="Editar pedido"
                     className="p-2 bg-slate-50 text-slate-400 hover:text-primary hover:bg-primary/10 rounded-full transition-colors"
                   >
                     <Pencil className="w-4 h-4" />
+                  </motion.button>
+                  <motion.button
+                    whileHover={{ scale: 1.1 }}
+                    whileTap={{ scale: 0.9 }}
+                    onClick={() => navigate("/new", { state: { duplicateFrom: duplicateQuoteBase(quote) } })}
+                    title="Duplicar (cria um orçamento novo; o original não muda)"
+                    aria-label="Duplicar orçamento"
+                    className="p-2 bg-slate-50 text-slate-400 hover:text-primary hover:bg-primary/10 rounded-full transition-colors"
+                  >
+                    <CopyPlus className="w-4 h-4" />
                   </motion.button>
                 </div>
                 <p className="text-sm text-muted-foreground mt-2">Origem: {leadOriginLabel(quote)}</p>
