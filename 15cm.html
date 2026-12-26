@@ -15,7 +15,10 @@
 <meta property="og:type" content="website">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Barlow:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Barlow:wght@400;500;600;700&display=swap">
+<link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Barlow:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+<noscript><link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Barlow:wght@400;500;600;700&display=swap" rel="stylesheet"></noscript>
+<link rel="preload" as="image" href="img/fachada-742.webp" type="image/webp" fetchpriority="high">
 <style>
 :root{
   --ink:#111214; --ink-2:#3A3F46; --muted:#5A5F67; --line:#E2E4E8;
@@ -154,6 +157,8 @@ footer .wrap{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;p
 .btn-ok{background:var(--blue);border:0;color:#fff}
 footer a{color:#C6CAD1}
 @media (min-width:960px){.cookie{bottom:20px}}
+picture{display:contents}
+picture>source{display:none}
 </style>
 <script type="application/ld+json">
 {"@context":"https://schema.org","@type":"Product","name":"Número residencial em aço inox 15 cm","brand":{"@type":"Brand","name":"Melhoraço"},
@@ -170,7 +175,7 @@ footer a{color:#C6CAD1}
 <header>
   <div class="wrap">
     <div class="logo"><b>MELHORAÇO</b><small>NÚMEROS RESIDENCIAIS EM INOX</small></div>
-    <a class="btn btn-wa js-wa" href="#" data-msg="Olá! Vim pelo site da Melhoraço e quero um orçamento.">
+    <a class="btn btn-wa js-wa" href="#" data-msg="Olá! Vim pelo site da Melhoraço e quero o número da minha casa em inox 15 cm (R$ 59 o dígito). O número é: ">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-12.6 7.3L3 20.5l1.8-5.2A8.4 8.4 0 1 1 21 11.5z"/></svg>
       WhatsApp
     </a>
@@ -184,13 +189,13 @@ footer a{color:#C6CAD1}
       <h1 class="display">Número residencial em inox <span>15 cm</span></h1>
       <p class="lead">Aço inox AISI 304 com brilho espelhado, que não enferruja e é visto de longe. Fabricação própria em Fortaleza.</p>
       <div class="price"><s>R$ 90</s><span class="now">R$ 59</span><span class="unit">por dígito</span></div>
-      <a class="btn btn-wa js-wa" href="#" data-msg="Olá! Vim pelo site da Melhoraço e quero um orçamento.">
+      <a class="btn btn-wa js-wa" href="#" data-msg="Olá! Vim pelo site da Melhoraço e quero o número da minha casa em inox 15 cm (R$ 59 o dígito). O número é: ">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-12.6 7.3L3 20.5l1.8-5.2A8.4 8.4 0 1 1 21 11.5z"/></svg>
         Quero meu número no WhatsApp
       </a>
       <p class="small">15 cm com pronta entrega em Fortaleza e região metropolitana (sujeito a estoque) · Pix ou cartão em até 3x sem juros</p>
     </div>
-    <img class="hero-img" src="img/fachada-742.jpg" alt="Número 742 em aço inox espelhado instalado em muro" width="1000" height="1000">
+    <picture><source srcset="img/fachada-742.webp" type="image/webp"><img fetchpriority="high" decoding="async" class="hero-img" src="img/fachada-742.jpg" alt="Número 742 em aço inox espelhado instalado em muro" width="1000" height="1000"></picture>
   </div>
 </section>
 
@@ -210,21 +215,21 @@ footer a{color:#C6CAD1}
       <p>O inox espelhado reflete a rua e muda a cara da casa inteira.</p>
     </div>
     <div class="gallery">
-      <img src="img/galeria-596.jpg" alt="Número 596 em inox na vertical em pilar de concreto" loading="lazy" width="900" height="1200">
-      <img src="img/galeria-435-real.jpg" alt="Número 435 em inox em pilar cinza ao lado do portão" loading="lazy" width="480" height="640">
-      <img src="img/galeria-435-noite.jpg" alt="Número 435 em inox em fachada iluminada ao entardecer" loading="lazy" width="387" height="516">
+      <picture><source srcset="img/galeria-596.webp" type="image/webp"><img src="img/galeria-596.jpg" alt="Número 596 em inox na vertical em pilar de concreto" loading="lazy" width="900" height="1200"></picture>
+      <picture><source srcset="img/galeria-435-real.webp" type="image/webp"><img src="img/galeria-435-real.jpg" alt="Número 435 em inox em pilar cinza ao lado do portão" loading="lazy" width="480" height="640"></picture>
+      <picture><source srcset="img/galeria-435-noite.webp" type="image/webp"><img src="img/galeria-435-noite.jpg" alt="Número 435 em inox em fachada iluminada ao entardecer" loading="lazy" width="387" height="516"></picture>
     </div>
   </div>
 </section>
 
 <section class="about">
   <div class="wrap">
-    <img src="img/dono-3.jpg" alt="Fundador da Melhoraço segurando um número 3 de inox" loading="lazy" width="607" height="1050">
+    <picture><source srcset="img/dono-3.webp" type="image/webp"><img src="img/dono-3.jpg" alt="Fundador da Melhoraço segurando um número 3 de inox" loading="lazy" width="607" height="1050"></picture>
     <div class="about-text">
       <h2 class="display">Eu vendo números.<br><span>Mas não é isso que eu entrego.</span></h2>
       <p>Entrego a primeira impressão de quem chega na sua casa. Desde 2011, a Melhoraço fabrica cada dígito em aço inox AISI 304, com acabamento espelhado e garantia de 5 anos.</p>
       <p>Fábrica própria em Fortaleza: você fala direto com quem faz.</p>
-      <a class="btn btn-wa js-wa" href="#" data-msg="Olá! Vim pelo site da Melhoraço e quero um orçamento." style="align-self:flex-start">Falar comigo no WhatsApp</a>
+      <a class="btn btn-wa js-wa" href="#" data-msg="Olá! Vim pelo site da Melhoraço e quero o número da minha casa em inox 15 cm (R$ 59 o dígito). O número é: " style="align-self:flex-start">Falar comigo no WhatsApp</a>
     </div>
   </div>
 </section>
@@ -278,7 +283,7 @@ footer a{color:#C6CAD1}
   <div class="wrap">
     <h2 class="display">Peça o orçamento do seu número</h2>
     <p>R$ 59 por dígito no 15 cm. Resposta pelo WhatsApp.</p>
-    <a class="btn btn-white js-wa" href="#" data-msg="Olá! Vim pelo site da Melhoraço e quero um orçamento.">
+    <a class="btn btn-white js-wa" href="#" data-msg="Olá! Vim pelo site da Melhoraço e quero o número da minha casa em inox 15 cm (R$ 59 o dígito). O número é: ">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-12.6 7.3L3 20.5l1.8-5.2A8.4 8.4 0 1 1 21 11.5z"/></svg>
       Chamar no WhatsApp agora
     </a>
@@ -294,7 +299,7 @@ footer a{color:#C6CAD1}
 </footer>
 
 <div class="sticky-wa">
-  <a class="btn btn-wa js-wa" href="#" data-msg="Olá! Vim pelo site da Melhoraço e quero um orçamento.">
+  <a class="btn btn-wa js-wa" href="#" data-msg="Olá! Vim pelo site da Melhoraço e quero o número da minha casa em inox 15 cm (R$ 59 o dígito). O número é: ">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-12.6 7.3L3 20.5l1.8-5.2A8.4 8.4 0 1 1 21 11.5z"/></svg>
     Pedir pelo WhatsApp · R$ 59 o dígito
   </a>
@@ -358,13 +363,23 @@ function loadScript(src){ var s = document.createElement("script"); s.async = tr
 window.dataLayer = window.dataLayer || [];
 function gtag(){ dataLayer.push(arguments); }
 gtag("consent", "default", { ad_storage: "denied", ad_user_data: "denied", ad_personalization: "denied", analytics_storage: "denied" });
+/* Google: carrega na abertura com consentimento NEGADO (Consent Mode avançado). Sem aceite, o Google recebe só
+   sinais sem cookie e sem identificador, para medir conversões de forma agregada; o diagnóstico da tag passa a
+   enxergá-la. Com aceite, vira medição completa. Meta Pixel continua só depois do aceite. */
+var GOOGLE_CONSENT_MODE_ADVANCED = true;
+var googleLoaded = false;
+function loadGoogle(){
+  var gid = GOOGLE_ADS_ID || GA4_ID;
+  if (googleLoaded || !gid) return; googleLoaded = true;
+  loadScript("https://www.googletagmanager.com/gtag/js?id=" + encodeURIComponent(gid)); gtag("js", new Date());
+  if (GOOGLE_ADS_ID) gtag("config", GOOGLE_ADS_ID);
+  if (GA4_ID) gtag("config", GA4_ID);
+}
+if (GOOGLE_CONSENT_MODE_ADVANCED && getConsent() !== false) loadGoogle();
 function startTags(){
   if (tagsOn || getConsent() !== true) return; tagsOn = true;
   gtag("consent", "update", { ad_storage: "granted", ad_user_data: "granted", ad_personalization: "granted", analytics_storage: "granted" });
-  var gid = GOOGLE_ADS_ID || GA4_ID;
-  if (gid) { loadScript("https://www.googletagmanager.com/gtag/js?id=" + encodeURIComponent(gid)); gtag("js", new Date());
-    if (GOOGLE_ADS_ID) gtag("config", GOOGLE_ADS_ID);
-    if (GA4_ID) gtag("config", GA4_ID); }
+  loadGoogle();
   if (META_PIXEL_ID) {
     !function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version="2.0";n.queue=[];t=b.createElement(e);t.async=!0;t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,document,"script","https://connect.facebook.net/en_US/fbevents.js");
     fbq("set", "autoConfig", false, META_PIXEL_ID); fbq("init", META_PIXEL_ID); fbq("track", "PageView");
@@ -399,12 +414,21 @@ function goWhatsApp(e, msg){
   var ref = newRef(), text = msg + "\nReferência: " + ref;
   var desktop = window.matchMedia("(min-width: 960px)").matches, win = null;
   if (desktop) { try { win = window.open("about:blank", "_blank"); } catch(err){} } // no celular abre o app na mesma aba
+  // Conversão "Clique no WhatsApp": uma por clique (transaction_id = código MZ) e só se o Google estiver carregado;
+  // espera a confirmação do envio (até 800 ms) para a troca de página no celular não cortar o disparo.
+  var sent = Promise.resolve();
+  if (googleLoaded && getConsent() !== false && GOOGLE_ADS_ID && GOOGLE_ADS_WA_LABEL) {
+    sent = new Promise(function(resolve){
+      var done = false, finish = function(){ if (!done) { done = true; resolve(); } };
+      gtag("event", "conversion", { send_to: GOOGLE_ADS_ID + "/" + GOOGLE_ADS_WA_LABEL, transaction_id: ref, event_callback: finish, transport_type: "beacon" });
+      setTimeout(finish, 800);
+    });
+  }
   if (tagsOn) {
-    if (GOOGLE_ADS_ID && GOOGLE_ADS_WA_LABEL) gtag("event", "conversion", { send_to: GOOGLE_ADS_ID + "/" + GOOGLE_ADS_WA_LABEL, transaction_id: ref });
     if (GA4_ID) gtag("event", "clique_whatsapp", { ref_code: ref });
     if (window.fbq) fbq("trackCustom", "CliqueWhatsApp", { ref_code: ref }, { eventID: ref });
   }
-  saveClick(ref).then(function(){
+  Promise.all([saveClick(ref), sent]).then(function(){
     var url = waLink(text);
     if (win && !win.closed) win.location.href = url; else location.href = url;
   });
