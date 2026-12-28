@@ -4,6 +4,19 @@ import { metaExpenseDay, spendWarnings } from "./marketingMetrics";
 const meta = (day: string, spend: number) => ({ day, channel: "meta", spend });
 
 describe("conferência do gasto diário", () => {
+  it("compara a despesa lançada com imposto com o diário + 12,15%", () => {
+    const ok = spendWarnings({
+      daily: [meta("2026-12-20", 36.52)], metaExpenses: [{ day: "2026-12-20", amount: 40.96 }],
+      today: "2026-12-28", googleActive: false, metaTaxPct: 12.15,
+    });
+    expect(ok).toEqual([]);
+    const bad = spendWarnings({
+      daily: [meta("2026-12-17", 3.53)], metaExpenses: [{ day: "2026-12-17", amount: 36.29 }],
+      today: "2026-12-28", googleActive: false, metaTaxPct: 12.15,
+    });
+    expect(bad).toEqual([{ kind: "meta_incompleto", day: "2026-12-17", diary: 3.96, expense: 36.29 }]);
+  });
+
   it("acha o dia da Meta capturado cedo e nunca atualizado (caso 17/12)", () => {
     const w = spendWarnings({
       daily: [meta("2026-12-16", 41.55), meta("2026-12-17", 1.82), meta("2026-12-17", 1.71)],
