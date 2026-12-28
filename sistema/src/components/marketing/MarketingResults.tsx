@@ -96,7 +96,7 @@ export function MarketingResults() {
 
   const r = results.data;
   const warnings = useMemo(() => spendCheck.data
-    ? spendWarnings({ ...spendCheck.data, today: isoDay(new Date()), googleActive: Number(r?.settings?.google_daily_budget ?? 0) > 0 })
+    ? spendWarnings({ ...spendCheck.data, today: isoDay(new Date()), googleActive: Number(r?.settings?.google_daily_budget ?? 0) > 0, metaTaxPct: Number(r?.settings?.meta_tax_pct ?? 12.15) })
     : [], [spendCheck.data, r]);
   const rows = useMemo(() => normalizeChannels(r?.channels ?? []), [r]);
   const total = useMemo(() => totalRow(rows), [rows]);
@@ -424,7 +424,7 @@ function SpendWarnings({ items }: { items: ReturnType<typeof spendWarnings> }) {
       <div className="flex items-center gap-2 font-black text-amber-900"><AlertTriangle className="w-4 h-4" />Diário de anúncios incompleto</div>
       {items.map((w, i) => w.kind === "meta_incompleto" ? (
         <p key={i} className="text-amber-900">
-          Meta {dm(w.day!)}: diário {brl(w.diary!)}, despesa lançada {brl(w.expense!)} (sem imposto). O lucro do período fica errado até a tarefa das 7h52 regravar o dia.
+          Meta {dm(w.day!)}: diário {brl(w.diary!)}, despesa lançada {brl(w.expense!)} (valores com o imposto da Meta). O lucro do período fica errado até a tarefa das 7h52 regravar o dia.
         </p>
       ) : (
         <p key={i} className="text-amber-900">

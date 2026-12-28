@@ -140,7 +140,7 @@ export interface DailySpend { day: string; channel: string; spend: number }
 export interface SpendWarning {
   kind: "meta_incompleto" | "google_sem_lancamento";
   day?: string;
-  /** Meta: valor no diário (sem imposto) e na despesa direta lançada pela tarefa diária. */
+  /** Meta: valor no diário (já com o imposto da Meta, para comparar) e na despesa direta lançada pela tarefa diária. */
   diary?: number;
   expense?: number;
   /** Google: último dia com gasto lançado (null = nunca). */
@@ -151,8 +151,9 @@ const round2 = (v: number) => Math.round(v * 100) / 100;
 
 /**
  * Avisos do diário de anúncios:
- * - Meta: dia em que o diário (ad_spend_daily) difere mais de R$ 1 da despesa "Meta Ads – dd/mm/aaaa"
- *   (a despesa vem da planilha, conferida na Meta). Pega captura feita cedo e nunca atualizada (ex.: 17/12).
+ * - Meta: dia em que o diário (ad_spend_daily, sem imposto) + imposto da Meta (`metaTaxPct`, ex.: 12,15)
+ *   difere mais de R$ 1 da despesa "Meta Ads – dd/mm/aaaa" (lançada COM imposto desde 28/12/2026).
+ *   Pega captura feita cedo e nunca atualizada (ex.: 17/12).
  * - Google: há investimento recente (despesa ou campanha ligada) mas nenhum gasto lançado no diário
  *   nos últimos `googleDays` dias.
  * `today` é a data local (AAAA-MM-DD); o dia de hoje nunca entra (ainda está aberto).
@@ -163,13 +164,15 @@ export function spendWarnings(p: {
   today: string;
   googleActive: boolean;
   googleDays?: number;
+  /** Imposto da Meta em % (marketing_settings.meta_tax_pct). A despesa direta é lançada com ele. */
+  metaTaxPct?: number;
 }): SpendWarning[] {
   const out: SpendWarning[] = [];
   const diary = new Map<string, number>();
   for (const d of p.daily) if (d.channel === "meta" && d.day < p.today) diary.set(d.day, (diary.get(d.day) ?? 0) + Number(d.spend || 0));
   for (const e of p.metaExpenses) {
     if (e.day >= p.today) continue;
-    const v = round2(diary.get(e.day) ?? 0);
+    const v = round2((diary.get(e.day) ?? 0) * (1 + (Number(p.metaTaxPct) || 0) / 100));
     const x = round2(Number(e.amount || 0));
     if (Math.abs(v - x) > 1) out.push({ kind: "meta_incompleto", day: e.day, diary: v, expense: x });
   }
