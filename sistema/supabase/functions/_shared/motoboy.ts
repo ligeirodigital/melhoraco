@@ -1,7 +1,7 @@
 // Link do motoboy (/entrega/<token>): regras puras usadas pelas funções da InfinitePay e testadas no vitest.
 
-/** Token do link do motoboy: 12 caracteres minúsculos/dígitos (ver melhoraco.new_delivery_token). */
-export const DELIVERY_TOKEN_RE = /^[a-z0-9]{12}$/;
+/** Token do link do motoboy: 20 caracteres nos links novos (de 22/12/2026), 12 nos antigos; aceita 12 a 24. */
+export const DELIVERY_TOKEN_RE = /^[a-z0-9]{12,24}$/;
 
 /**
  * Identificador da cobrança do motoboy: <order_nsu do pedido>-M<centavos já recebidos>.
