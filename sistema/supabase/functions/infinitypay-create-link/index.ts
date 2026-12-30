@@ -308,7 +308,7 @@ serve(async (req) => {
     const { data: quote, error: qErr } = await supabase
       .from("quotes")
       .select(
-        `id, user_id, client_id, delivery_fee, installation_fee, discount_amount, discount_type,
+        `id, user_id, client_id, delivery_fee, installation_fee, discount_amount, discount_type, down_payment,
          delivery_value, installation_value, order_nsu,
          clients:client_id ( name, phone, cnpj_cpf, address, address_number,
            address_complement, cep ),
@@ -342,8 +342,11 @@ serve(async (req) => {
     const isBalance = !isDeposit && received > 0;
     if (isBalance && received >= fullAmount) return jsonResponse({ error: "Este pedido já está quitado" }, 409);
     const kind: "sinal" | "saldo" | "total" = isDeposit ? "sinal" : isBalance ? "saldo" : "total";
+    // Sinal: o valor combinado no orçamento (down_payment); sem valor combinado, 50% do total.
+    const combinedDeposit = Number(quote.down_payment);
+    const depositAmount = combinedDeposit > 0 ? Math.min(combinedDeposit, fullAmount) : fullAmount * 0.5;
     const amount = isDeposit
-      ? Math.round(fullAmount * 50) / 100
+      ? Math.round(depositAmount * 100) / 100
       : Math.round((fullAmount - received) * 100) / 100;
 
     if (amount <= 0) return jsonResponse({ error: "Valor total inválido" }, 400);

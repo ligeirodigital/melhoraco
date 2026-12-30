@@ -10,10 +10,12 @@ export interface CreatePaymentParams {
   amount: number;
   provider: PaymentProvider;
   clientName: string;
+  /** "sinal" cobra o valor combinado de entrada; sem ele, o servidor cobra o restante. */
+  kind?: "sinal";
 }
 
 export async function createPaymentLink(params: CreatePaymentParams) {
-  const { quoteId, userId, amount, provider, clientName } = params;
+  const { quoteId, userId, amount, provider, clientName, kind } = params;
 
   // ============ INFINITYPAY (API oficial - link de checkout) ============
   if (provider === "infinitypay") {
@@ -28,6 +30,7 @@ export async function createPaymentLink(params: CreatePaymentParams) {
         quoteId,
         redirectUrl: `${appUrl()}/pedido/${quoteId}/sucesso`,
         sandbox,
+        kind,
       },
     });
 

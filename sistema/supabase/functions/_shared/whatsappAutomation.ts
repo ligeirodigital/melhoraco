@@ -652,6 +652,11 @@ export function balanceLinkMessage(received: number, remaining: number, link: st
   return `Recebemos ${brlShort(received)}, obrigado! 🙌\nFalta *${brlShort(remaining)}*: no cartão em até 3x de ${brlShort(parcela)} sem juros, ou no Pix.\nLink de pagamento: ${link}`;
 }
 
+/** Link do sinal: o cliente paga a entrada agora e o restante na entrega/instalação. */
+export function signalLinkMessage(deposit: number, remaining: number, link: string): string {
+  return `Pedido confirmado! 🙌\nPara reservar, o sinal é *${brlShort(deposit)}* pelo link abaixo (cartão ou Pix).\nO restante, *${brlShort(remaining)}*, você paga na entrega/instalação.\nLink de pagamento: ${link}`;
+}
+
 /** Fechamento por cartão com o link de pagamento (seção 3 do roteiro /interno). */
 export function cardClosingMessage(total: number, link: string): string {
   return `Fechado! 🙌\nTotal: *${brlShort(total)}*, em até 3x de ${brlShort(total / 3)} sem juros.\nLink de pagamento: ${link}\n\nEnquanto isso, me passa o endereço completo com ponto de referência?`;
