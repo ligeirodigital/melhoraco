@@ -16,7 +16,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { functionUrl, supabase, SUPABASE_PUBLISHABLE_KEY } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import { createPaymentLink } from "@/lib/payments";
-import { balanceLinkMessage } from "@/lib/whatsappClosing";
+import { balanceLinkMessage, signalLinkMessage } from "@/lib/whatsappClosing";
 
 const todayIso = () => new Date(Date.now() - 3 * 3600 * 1000).toISOString().slice(0, 10);
 const fmtDay = (iso: string) => new Date(iso).toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric", timeZone: "America/Fortaleza" });
@@ -63,7 +63,7 @@ export function PaymentsCard({ quote }: { quote: FullQuote }) {
   const { user } = useAuth();
   const savedRemaining = (quote as unknown as { remaining_method?: string | null }).remaining_method ?? null;
   const [remainingMethod, setRemainingMethod] = useState<string>("");
-  const [link, setLink] = useState<{ url: string; amount: number; received: number } | null>(null);
+  const [link, setLink] = useState<{ url: string; amount: number; received: number; kind: "sinal" | "saldo" } | null>(null);
   const [linkBusy, setLinkBusy] = useState(false);
   const [sending, setSending] = useState(false);
   const typed = parseMoney(amount);
@@ -77,16 +77,22 @@ export function PaymentsCard({ quote }: { quote: FullQuote }) {
     queryClient.invalidateQueries({ queryKey: ["whatsapp-client-quotes"] });
   };
 
+  /** Valor combinado de entrada (sinal) do orçamento; 0 quando não há sinal. */
+  const depositAmount = computeQuoteTotals(quote as any).downPayment;
+
   /** Gera o link só do que falta (a função calcula o restante pelo que já foi registrado). */
-  const makeBalanceLink = async () => {
+  const makeBalanceLink = async (kind: "sinal" | "saldo" = "saldo") => {
     if (!user) return;
     setLinkBusy(true);
     try {
-      const created = await createPaymentLink({ quoteId: quote.id, userId: user.id, amount: summary.remaining, provider: "infinitypay", clientName: quote.client?.name || "Cliente" });
+      const created = await createPaymentLink({
+        quoteId: quote.id, userId: user.id, amount: kind === "sinal" ? depositAmount : summary.remaining,
+        provider: "infinitypay", clientName: quote.client?.name || "Cliente", kind: kind === "sinal" ? "sinal" : undefined,
+      });
       const url = ("short_url" in created && created.short_url) || created.payment_link;
       if (!url) throw new Error("Link não retornado");
       const received = ("received" in created && created.received) || summary.received;
-      setLink({ url, amount: created.amount, received });
+      setLink({ url, amount: created.amount, received, kind });
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Não foi possível gerar o link.");
     } finally {
@@ -94,7 +100,11 @@ export function PaymentsCard({ quote }: { quote: FullQuote }) {
     }
   };
 
-  const linkMessage = link ? balanceLinkMessage(link.received, link.amount, link.url) : "";
+  const linkMessage = link
+    ? link.kind === "sinal"
+      ? signalLinkMessage(link.amount, Math.max(0, total - link.amount), link.url)
+      : balanceLinkMessage(link.received, link.amount, link.url)
+    : "";
   const phone = waNumber(quote.client?.phone);
 
   /** Manda pelo WhatsApp da loja (fica na conversa do sistema); sem conversa aberta, abre o WhatsApp do aparelho. */
@@ -208,13 +218,25 @@ export function PaymentsCard({ quote }: { quote: FullQuote }) {
           <div><p className="text-[10px] font-black uppercase text-muted-foreground">Falta</p><p className="font-black tabular-nums">{formatCurrency(summary.remaining)}</p></div>
         </div>
 
+        {summary.received === 0 && summary.remaining > 0 && depositAmount > 0 && (
+          <div className="rounded-2xl bg-sky-50 border border-sky-200 p-3 flex flex-wrap items-center justify-between gap-2">
+            <p className="text-sm text-sky-900">
+              Sinal combinado <span className="font-black">{formatCurrency(depositAmount)}</span>
+              <span className="text-sky-700"> · restante {formatCurrency(Math.max(0, total - depositAmount))} na entrega</span>
+            </p>
+            <Button size="sm" className="rounded-xl font-black gap-1" onClick={() => makeBalanceLink("sinal")} disabled={linkBusy}>
+              {linkBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <CreditCard className="w-4 h-4" />} Cobrar sinal
+            </Button>
+          </div>
+        )}
+
         {summary.received > 0 && summary.remaining > 0 && (
           <div className="rounded-2xl bg-amber-50 border border-amber-200 p-3 flex flex-wrap items-center justify-between gap-2">
             <p className="text-sm text-amber-900">
               Restante <span className="font-black">{formatCurrency(summary.remaining)}</span>
               {savedRemaining ? <> · {REMAINING_METHOD_LABEL[savedRemaining] ?? savedRemaining}</> : null}
             </p>
-            <Button size="sm" className="rounded-xl font-black gap-1" onClick={makeBalanceLink} disabled={linkBusy}>
+            <Button size="sm" className="rounded-xl font-black gap-1" onClick={() => makeBalanceLink("saldo")} disabled={linkBusy}>
               {linkBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <CreditCard className="w-4 h-4" />} Link do restante
             </Button>
           </div>
@@ -320,8 +342,10 @@ export function PaymentsCard({ quote }: { quote: FullQuote }) {
 
       <Dialog open={!!link} onOpenChange={(o) => !o && setLink(null)}>
         <DialogContent>
-          <DialogHeader><DialogTitle>Link do restante · {link ? formatCurrency(link.amount) : ""}</DialogTitle></DialogHeader>
-          <p className="text-sm text-muted-foreground">O cliente paga só o que falta, no cartão (até 3x) ou no Pix. Quando pagar, o pedido fica quitado sozinho.</p>
+          <DialogHeader><DialogTitle>{link?.kind === "sinal" ? "Cobrança do sinal" : "Link do restante"} · {link ? formatCurrency(link.amount) : ""}</DialogTitle></DialogHeader>
+          <p className="text-sm text-muted-foreground">{link?.kind === "sinal"
+            ? "O cliente paga o sinal agora. O restante fica para a entrega/instalação."
+            : "O cliente paga só o que falta, no cartão (até 3x) ou no Pix. Quando pagar, o pedido fica quitado sozinho."}</p>
           <pre className="whitespace-pre-wrap rounded-xl bg-slate-50 border border-slate-200 p-3 text-sm font-sans">{linkMessage}</pre>
           <DialogFooter className="gap-2 sm:gap-2">
             <Button variant="outline" onClick={copyLink} className="gap-1"><Copy className="w-4 h-4" /> Copiar</Button>
