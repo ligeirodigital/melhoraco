@@ -1,11 +1,11 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Printer, MessageCircle, AlertTriangle } from "lucide-react";
+import { Printer, MessageCircle, AlertTriangle, Loader2 } from "lucide-react";
+import { sendWhatsAppDocument } from "@/lib/sendWhatsAppDocument";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { renderPdfBlob, downloadBlob } from "@/lib/pdfLoader";
 import { formatCurrency } from "@/lib/formatQuote";
-import { openWhatsApp } from "@/lib/whatsappTemplates";
 import { toast } from "sonner";
 import type { FullQuote } from "@/lib/cloudStore";
 import { computeQuoteTotals } from "@/lib/quoteCalculations";
@@ -20,6 +20,7 @@ export function ReceiptActions({ quote, logoUrl, signatureUrl, documentSettings,
 }) {
   const [pending, setPending] = useState<ReceiptItem | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [sendingKey, setSendingKey] = useState<string | null>(null);
   const paymentsQuery = useQuery({
     queryKey: quotePaymentsKey(quote.id),
     queryFn: () => fetchQuotePayments(quote.id),
@@ -39,6 +40,41 @@ export function ReceiptActions({ quote, logoUrl, signatureUrl, documentSettings,
   const labelOf = (item: ReceiptItem) => (item.payment ? `Recibo parcial ${item.seq}: ${formatMoneyKind(item.payment)}` : RECEIPT_META[item.type].button);
   const amountOf = (item: ReceiptItem) => (item.payment ? item.payment.amount : item.type === "full" && payments.length > 0 ? total : receiptAmount(quote as any, item.type));
   const warnOf = (item: ReceiptItem) => (item.payment ? null : receiptWarning(quote as any, item.type));
+
+  const receiptLabel = (item: ReceiptItem) => (item.payment ? `Recibo parcial ${item.seq}` : RECEIPT_META[item.type].button);
+
+  /** Manda o recibo em PDF direto no WhatsApp do cliente (sem abrir o WhatsApp Web). */
+  const sendDirect = async (item: ReceiptItem) => {
+    const k = keyOf(item);
+    setSendingKey(k);
+    try {
+      const { ReceiptPDF } = await import("@/components/ReceiptPDF");
+      const name = item.payment ? `recibo-P${item.seq}-${quote.id.slice(0, 8)}.pdf` : `recibo-${RECEIPT_META[item.type].suffix}-${quote.id.slice(0, 8)}.pdf`;
+      await sendWhatsAppDocument({
+        quoteId: quote.id,
+        kind: "recibo",
+        element: (
+          <ReceiptPDF
+            quote={quote}
+            logoUrl={logoUrl}
+            signatureUrl={signatureUrl}
+            type={item.type}
+            documentSettings={documentSettings}
+            payment={item.payment}
+            payments={payments}
+            seq={item.seq}
+          />
+        ),
+        fileName: name,
+        caption: receiptWhatsAppText(quote as any, item.type, formatCurrency, item.payment ? { amount: item.payment.amount } : undefined, item.seq),
+      });
+      toast.success(`${receiptLabel(item)} enviado no WhatsApp do cliente ✅`);
+    } catch (e) {
+      toast.error(`Recibo não enviado: ${e instanceof Error ? e.message : "erro"}`);
+    } finally {
+      setSendingKey(null);
+    }
+  };
 
   const generate = async (item: ReceiptItem) => {
     setPending(null);
@@ -81,9 +117,9 @@ export function ReceiptActions({ quote, logoUrl, signatureUrl, documentSettings,
               <span className="text-sm">{formatCurrency(amountOf(item))}</span>
             </Button>
             <Button variant="outline" aria-label={`Enviar ${text} pelo WhatsApp`} className="h-14 w-14 rounded-2xl"
-              disabled={!quote.client?.phone}
-              onClick={() => openWhatsApp(quote.client?.phone || "", receiptWhatsAppText(quote as any, item.type, formatCurrency, item.payment ? { amount: item.payment.amount } : undefined, item.seq))}>
-              <MessageCircle className="w-5 h-5" />
+              disabled={!quote.client?.phone || sendingKey === k}
+              onClick={() => sendDirect(item)}>
+              {sendingKey === k ? <Loader2 className="w-5 h-5 animate-spin" /> : <MessageCircle className="w-5 h-5" />}
             </Button>
           </div>
         );
