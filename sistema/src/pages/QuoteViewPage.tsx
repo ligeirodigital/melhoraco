@@ -46,6 +46,7 @@ import { format } from "date-fns";
 import { getBoletoPlan } from "@/lib/receivables";
 import { confirmAction } from "@/lib/confirmAction";
 import { sendQuoteWhatsApp } from "@/lib/sendQuoteWhatsApp";
+import { sendWhatsAppDocument } from "@/lib/sendWhatsAppDocument";
 import { SendToCourierButton } from "@/components/SendToCourierButton";
 
 const containerVariants: any = {
@@ -86,6 +87,7 @@ const QuoteViewPage = () => {
   const [lastCheck, setLastCheck] = useState<{ at: Date; result: "paid" | "pending" | "error"; message?: string; source?: string } | null>(null);
   const [creatingLink, setCreatingLink] = useState(false);
   const [sendingWa, setSendingWa] = useState(false);
+  const [sendingOs, setSendingOs] = useState(false);
   const { user } = useAuth();
   const queryClient = useQueryClient();
 
@@ -465,7 +467,20 @@ const QuoteViewPage = () => {
                   setSendingWa(true);
                   try {
                     await sendQuoteWhatsApp(quote.id, true);
-                    toast.success("Orçamento enviado no WhatsApp do cliente ✅");
+                    try {
+                      const { QuotePDF } = await import("@/components/QuotePDF");
+                      await sendWhatsAppDocument({
+                        quoteId: quote.id,
+                        kind: "orcamento",
+                        element: <QuotePDF quote={quote} logoUrl={companyLogo} signatureUrl={signatureUrl} />,
+                        fileName: `orcamento-${quote.order_token || quote.id.slice(0, 8)}.pdf`,
+                        caption: "Segue o orçamento em PDF 👇",
+                      });
+                    } catch (e) {
+                      toast.error(`Texto enviado, mas o PDF não: ${e instanceof Error ? e.message : "erro"}`);
+                      return;
+                    }
+                    toast.success("Orçamento com PDF enviado no WhatsApp do cliente ✅");
                     queryClient.invalidateQueries({ queryKey: ["quotes"] });
                   } catch (e) {
                     toast.error(`Não foi enviado: ${e instanceof Error ? e.message : "erro"}`);
@@ -986,6 +1001,34 @@ const QuoteViewPage = () => {
                         <span><ClipboardList className="w-6 h-6 text-orange-500 group-hover:scale-110 transition-transform" /> Ordem de Serviço (O.S)</span>
                       </Button>
                     </LazyPdfButton>
+
+                    {quote.client?.phone && (
+                      <Button
+                        disabled={sendingOs}
+                        className="w-full h-14 rounded-2xl gap-3 font-black bg-green-600 text-white hover:bg-green-500"
+                        onClick={async () => {
+                          setSendingOs(true);
+                          try {
+                            const { ServiceOrderPDF } = await import("@/components/ServiceOrderPDF");
+                            await sendWhatsAppDocument({
+                              quoteId: quote.id,
+                              kind: "os",
+                              element: <ServiceOrderPDF quote={quote} logoUrl={companyLogo} signatureUrl={signatureUrl} />,
+                              fileName: `os-${quote.order_token || quote.id.slice(0, 8)}.pdf`,
+                              caption: "Segue a Ordem de Serviço com a aprovação do seu pedido 👇",
+                            });
+                            toast.success("OS enviada no WhatsApp do cliente ✅");
+                          } catch (e) {
+                            toast.error(`OS não enviada: ${e instanceof Error ? e.message : "erro"}`);
+                          } finally {
+                            setSendingOs(false);
+                          }
+                        }}
+                      >
+                        {sendingOs ? <Loader2 className="w-5 h-5 animate-spin" /> : <Send className="w-5 h-5" />}
+                        Enviar OS para aprovação no WhatsApp
+                      </Button>
+                    )}
 
                     <div id="pagamentos" className="scroll-mt-6">
                       <PaymentsCard quote={quote} />
