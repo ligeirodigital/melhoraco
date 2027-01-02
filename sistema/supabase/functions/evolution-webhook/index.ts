@@ -5,7 +5,7 @@ import postgres from "npm:postgres@3.4.4";
 import {
   adInfo, brlShort, brlToNumber, cardClosingMessage, detectInstallChoice, detectPayChoice, detectSizeUpgrade, digitItems, INSTALL_FEE, fillFaqAnswer, fillTemplate, firstName,
   isRestartRequest, isStopRequest, leadReactivation, matchesKeywords, matchFaq, parseHouseNumber, pixLinkClosingMessage, QUOTE_MARKER, quoteValues,
-  houseNumberInSentence, parseAiAnswer, parseSizedHouse, withCheckoutLink, detectWantsToClose, referralCandidates, referralLine, renderDeposit, renderHousesQuote, renderInstallQuote, renderSizeQuote, withUpsell,
+  houseNumberInSentence, isLetterRequest, LETTER_QUOTE_TEXT, parseAiAnswer, PROMO_15CM_TIERS, promoUnit15cm, parseSizedHouse, withCheckoutLink, detectWantsToClose, referralCandidates, referralLine, renderDeposit, renderHousesQuote, renderInstallQuote, renderSizeQuote, withUpsell,
   type AutomationSettings,
 } from "../_shared/whatsappAutomation.ts";
 import { appSecret, sendEvolutionMedia, sendEvolutionText } from "../_shared/evolutionSend.ts";
@@ -462,6 +462,11 @@ async function handleLeadMessage(lead: any, phone: string, type: string, text: s
     return;
   }
 
+  if (isLetterRequest(text)) {
+    await sendEvolutionText(sql, phone, LETTER_QUOTE_TEXT, { automation: "letter_quote", quote_id: lead.quote_id ?? null });
+    return;
+  }
+
   const house = parseHouseNumber(text);
   if (house) {
     if (settings.auto_price_enabled) {
@@ -569,9 +574,11 @@ async function autoPrice(lead: any, phone: string, numero: string, quoteMsg: { a
     where coalesce(hidden, false) = false and name ilike '%15 cm%' and name not ilike '%face%'
     order by sort_order nulls last limit 1`;
   if (!product?.price) return;
-  const unit = Number(product.price);
+  const unitBase = Number(product.price);
   const full = Number(product.compare_at_price ?? product.price);
   const next = [...houses, numero];
+  // Promoção de janeiro: o preço por unidade depende da quantidade de dígitos do pedido inteiro.
+  const unit = PROMO_15CM_TIERS ? promoUnit15cm(next.join("").length) : unitBase;
   const [p20] = await sql`
     select price from melhoraco.products
     where coalesce(hidden, false) = false and name ilike '%20 cm%' and name not ilike '%face%'

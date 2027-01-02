@@ -453,6 +453,31 @@ export function priceQuote(digitos: number, unit: number, fullUnit: number) {
   return { total, de, economia: Math.max(0, de - total), parcela: total / 3 };
 }
 
+/**
+ * Promoção de janeiro do número de 15cm, por unidade conforme a quantidade de dígitos do pedido:
+ * 1 → R$ 79, 2 → R$ 69, 3 a 10 → R$ 59, acima de 10 → R$ 49. A e B ou C contam como dígito (mesmo preço).
+ * Desligar (PROMO_15CM_TIERS = false) volta ao preço fixo do produto.
+ */
+export const PROMO_15CM_TIERS = true;
+export function promoUnit15cm(digitos: number): number {
+  if (digitos <= 1) return 79;
+  if (digitos === 2) return 69;
+  if (digitos <= 10) return 59;
+  return 49;
+}
+
+/** Resposta para letras em Arial negrito de 15cm: preço por unidade e pedido das letras e do desenho. */
+export const LETTER_QUOTE_TEXT =
+  "Para letras em Arial negrito de 15cm, o valor é *R$ 90 por unidade*. " +
+  "Me envie as letras que você precisa, que eu faço o desenho de como vai ficar e monto o orçamento. 😊";
+
+/** Pergunta sobre letras de 15cm (Arial negrito): não é pedido de número de casa. Letra-caixa (letreiro) fica de fora. */
+export function isLetterRequest(text: string | null | undefined): boolean {
+  const s = strip(text ?? "");
+  if (/letra[s]?[- ]?caixa|letreiro/.test(s)) return false;
+  return /\bletras?\b/.test(s) && /\b15\s*cm\b|\barial\b|\bnegrito\b/.test(s);
+}
+
 export function fillQuoteTemplate(template: string, numero: string, digitos: number, unit: number, fullUnit: number): string {
   const q = priceQuote(digitos, unit, fullUnit);
   const vars: Record<string, string> = {
